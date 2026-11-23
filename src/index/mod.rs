@@ -17,8 +17,9 @@ use repeat::RepeatRescueIndex;
 use crate::sketch::{MinimizerConfig, minimizers};
 use crate::types::{RefBases, RefSeq, Reference, Strand};
 
-const INDEX_MAGIC: &[u8; 8] = b"KIRAIDX4";
-const INDEX_VERSION: u32 = 4;
+const INDEX_MAGIC: &[u8; 8] = b"KIRAIDX5";
+const INDEX_VERSION: u32 = 5;
+const INDEX_MAGIC_LEGACY_V4: &[u8; 8] = b"KIRAIDX4";
 
 /// Older magic accepted on read but never written.
 const INDEX_MAGIC_LEGACY_V2: &[u8; 8] = b"KIRAIDX2";
@@ -41,6 +42,7 @@ pub struct Occ {
 #[allow(clippy::large_enum_variant)]
 enum HashLookup {
     Mph(kira_kv_engine::Index),
+    PhastR(kira_kv_engine::PhastRU64Index, Option<Box<[u32]>>),
     Sorted(Vec<u64>),
 }
 
@@ -48,6 +50,9 @@ impl HashLookup {
     fn lookup(&self, hash: u64) -> Option<usize> {
         match self {
             HashLookup::Mph(idx) => idx.lookup_u64(hash).ok(),
+            HashLookup::PhastR(idx, buckets) => idx
+                .lookup_u64(hash)
+                .map(|slot| buckets.as_ref().map_or(slot, |ids| ids[slot] as usize)),
             HashLookup::Sorted(arr) => arr.binary_search(&hash).ok(),
         }
     }
@@ -62,6 +67,11 @@ impl HashLookup {
             HashLookup::Mph(idx) => {
                 idx.lookup_batch_u64_simd_into(keys, canon_scratch, out);
             }
+            HashLookup::PhastR(_, _) => {
+                for (&hash, result) in keys.iter().zip(&mut out[..keys.len()]) {
+                    *result = self.lookup(hash);
+                }
+            }
             HashLookup::Sorted(arr) => {
                 for (i, k) in keys.iter().enumerate() {
                     out[i] = arr.binary_search(k).ok();
@@ -72,6 +82,7 @@ impl HashLookup {
     fn key_count(&self) -> usize {
         match self {
             HashLookup::Mph(idx) => idx.len(),
+            HashLookup::PhastR(idx, _) => idx.len(),
             HashLookup::Sorted(arr) => arr.len(),
         }
     }
@@ -121,6 +132,7 @@ impl std::fmt::Debug for MinimizerIndex {
                 "hash_lookup_kind",
                 &self.data.hash_lookup.as_ref().map(|x| match x {
                     HashLookup::Mph(_) => "mph",
+                    HashLookup::PhastR(_, _) => "phastr",
                     HashLookup::Sorted(_) => "sorted",
                 }),
             )
@@ -376,19 +388,17 @@ impl MinimizerIndex {
         let t_lookup = Instant::now();
         let (lookup, n_slots, assigned_ids): (HashLookup, usize, Option<Vec<u32>>) = if use_mph {
             crate::kira_info!(
-                "[KIRA_INDEX] (k={k} w={w}) phase D: building PtrHash25 over {:.1}M keys \
-                 (no progress output; expect ~30s/100M keys on modern CPUs). \
-                 Set KIRA_INDEX_USE_MPH=0 to use a sorted-array fallback (instant build, \
-                 ~5× slower per lookup).",
+                "[KIRA_INDEX] (k={k} w={w}) phase D: building PHastR over {:.1}M keys \
+                 Set KIRA_INDEX_USE_MPH=0 to use a sorted-array fallback.",
                 unique_hashes.len() as f64 / 1e6,
             );
             let (mph, assigned) = kv::build_mph(&unique_hashes);
             crate::kira_info!(
-                "[KIRA_INDEX] (k={k} w={w}) phase D done in {:.1}s (mph and batched ids)",
+                "[KIRA_INDEX] (k={k} w={w}) phase D done in {:.1}s (PHastR and bucket IDs)",
                 t_lookup.elapsed().as_secs_f64(),
             );
-            let n_slots = mph.slot_capacity();
-            (HashLookup::Mph(mph), n_slots, Some(assigned))
+            let n_slots = mph.len();
+            (HashLookup::PhastR(mph, None), n_slots, Some(assigned))
         } else {
             crate::kira_info!(
                 "[KIRA_INDEX] (k={k} w={w}) phase D: sorted-array lookup over {:.1}M keys \
@@ -622,8 +632,8 @@ impl MinimizerIndex {
             .unwrap_or(true);
         let (lookup, n_slots, assigned_ids): (HashLookup, usize, Option<Vec<u32>>) = if use_mph {
             let (mph, assigned) = kv::build_mph(&unique_hashes);
-            let n_slots = mph.slot_capacity();
-            (HashLookup::Mph(mph), n_slots, Some(assigned))
+            let n_slots = mph.len();
+            (HashLookup::PhastR(mph, None), n_slots, Some(assigned))
         } else {
             let n = unique_hashes.len();
             (HashLookup::Sorted(unique_hashes), n, None)
@@ -1356,8 +1366,16 @@ impl Index {
         let mut temporary = builder.tempfile_in(parent).context("create index file")?;
         let mut cursor = BufWriter::with_capacity(64 * 1024, temporary.as_file_mut());
 
-        cursor.write_all(INDEX_MAGIC)?;
-        write_u32(&mut cursor, INDEX_VERSION)?;
+        let uses_phastr = [&self.short, &self.long]
+            .iter()
+            .any(|idx| matches!(idx.data.hash_lookup, Some(HashLookup::PhastR(..))));
+        let (magic, version) = if uses_phastr {
+            (INDEX_MAGIC, INDEX_VERSION)
+        } else {
+            (INDEX_MAGIC_LEGACY_V4, 4)
+        };
+        cursor.write_all(magic)?;
+        write_u32(&mut cursor, version)?;
 
         write_u32(&mut cursor, self.reference.sequences.len() as u32)?;
         for seq in &self.reference.sequences {
@@ -1395,10 +1413,11 @@ impl Index {
         cursor.read_exact(&mut magic).context("read index magic")?;
         let is_v2 = &magic == INDEX_MAGIC_LEGACY_V2;
         let is_v3 = &magic == INDEX_MAGIC_LEGACY_V3;
-        let is_v4 = &magic == INDEX_MAGIC;
-        if !is_v2 && !is_v3 && !is_v4 {
+        let is_v4 = &magic == INDEX_MAGIC_LEGACY_V4;
+        let is_v5 = &magic == INDEX_MAGIC;
+        if !is_v2 && !is_v3 && !is_v4 && !is_v5 {
             anyhow::bail!(
-                "invalid index magic {:?} (expected KIRAIDX2, KIRAIDX3 or KIRAIDX4); \
+                "invalid index magic {:?} (expected KIRAIDX2 through KIRAIDX5); \
                  rebuild the index with the current binary",
                 std::str::from_utf8(&magic).unwrap_or("<non-utf8>"),
             );
@@ -1408,6 +1427,8 @@ impl Index {
             2
         } else if is_v3 {
             3
+        } else if is_v4 {
+            4
         } else {
             INDEX_VERSION
         };
@@ -1451,8 +1472,8 @@ impl Index {
         }
 
         let reference = Reference { sequences };
-        let short = read_minimizer_index_mmap(&mut cursor, file_len, is_v4)?;
-        let long = read_minimizer_index_mmap(&mut cursor, file_len, is_v4)?;
+        let short = read_minimizer_index_mmap(&mut cursor, file_len, version)?;
+        let long = read_minimizer_index_mmap(&mut cursor, file_len, version)?;
         if cursor.position() != file_len {
             anyhow::bail!(
                 "invalid index: {} trailing byte(s)",
@@ -1485,10 +1506,11 @@ fn empty_minimizer_index(k: usize, w: usize, max_occ: usize) -> MinimizerIndex {
     }
 }
 
-/// On-disk layout per sub-index (KIRAIDX4 format).
+/// Hash lookup kinds in the on-disk sub-index.
 const LOOKUP_KIND_NONE: u32 = 0;
 const LOOKUP_KIND_MPH: u32 = 1;
 const LOOKUP_KIND_SORTED: u32 = 2;
+const LOOKUP_KIND_PHASTR: u32 = 3;
 
 fn write_minimizer_index<W: Write + Seek>(
     writer: &mut W,
@@ -1510,6 +1532,23 @@ fn write_minimizer_index<W: Write + Seek>(
             writer.seek(SeekFrom::Start(length_position))?;
             write_u64(writer, payload_end - payload_start)?;
             writer.seek(SeekFrom::Start(payload_end))?;
+        }
+        Some(HashLookup::PhastR(index, buckets)) => {
+            write_u32(writer, LOOKUP_KIND_PHASTR)?;
+            write_u64(writer, index.len() as u64)?;
+            if let Some(buckets) = buckets {
+                let mut keys = vec![0; index.len()];
+                for (&key, &bucket) in index.keys_by_slot().iter().zip(buckets) {
+                    keys[bucket as usize] = key;
+                }
+                for key in keys {
+                    write_u64(writer, key)?;
+                }
+            } else {
+                for &key in index.keys_by_slot() {
+                    write_u64(writer, key)?;
+                }
+            }
         }
         Some(HashLookup::Sorted(arr)) => {
             write_u32(writer, LOOKUP_KIND_SORTED)?;
@@ -1559,8 +1598,9 @@ fn write_minimizer_index<W: Write + Seek>(
 fn read_minimizer_index_mmap<R: Read + Seek>(
     reader: &mut R,
     file_len: u64,
-    has_repeat_rescue: bool,
+    version: u32,
 ) -> Result<MinimizerIndex> {
+    let has_repeat_rescue = version >= 4;
     let k = read_u32(reader)? as usize;
     let w = read_u32(reader)? as usize;
     let max_occ = read_u32(reader)? as usize;
@@ -1595,6 +1635,20 @@ fn read_minimizer_index_mmap<R: Read + Seek>(
             }
             Some(HashLookup::Sorted(arr))
         }
+        LOOKUP_KIND_PHASTR if version >= 5 => {
+            let n_keys = usize::try_from(read_u64(reader)?)?;
+            anyhow::ensure!(n_keys <= u32::MAX as usize, "too many PHastR keys");
+            let bytes = n_keys
+                .checked_mul(8)
+                .context("PHastR key table size overflow")?;
+            ensure_remaining(reader, bytes, file_len, "PHastR keys")?;
+            let mut keys = Vec::with_capacity(n_keys);
+            for _ in 0..n_keys {
+                keys.push(read_u64(reader)?);
+            }
+            let (index, buckets) = kv::restore_mph(&keys).context("rebuild PHastR")?;
+            Some(HashLookup::PhastR(index, buckets))
+        }
         other => anyhow::bail!("unknown hash-lookup kind {}", other),
     };
 
@@ -1620,6 +1674,12 @@ fn read_minimizer_index_mmap<R: Read + Seek>(
     }
     if bucket_counts.len() != n_offsets - 1 && has_repeat_rescue {
         anyhow::bail!("invalid index: minimizer count and offset tables differ in size");
+    }
+    if let Some(HashLookup::PhastR(index, _)) = &hash_lookup {
+        anyhow::ensure!(
+            index.len() == n_offsets - 1,
+            "PHastR key and bucket counts differ"
+        );
     }
     let offsets_bytes = n_offsets
         .checked_mul(4)
@@ -1902,6 +1962,17 @@ mod tests {
             Some(HashLookup::Mph(mph)) => {
                 write_u32(writer, LOOKUP_KIND_MPH).unwrap();
                 let blob = mph.to_bytes().unwrap();
+                write_u64(writer, blob.len() as u64).unwrap();
+                writer.write_all(&blob).unwrap();
+            }
+            Some(HashLookup::PhastR(index, _)) => {
+                // This fixture contains one hash, so the legacy MPH has the same bucket ID.
+                assert_eq!(index.len(), 1);
+                let mph = kira_kv_engine::IndexBuilder::new()
+                    .build_index_ref(&[index.keys_by_slot()[0].to_le_bytes()])
+                    .unwrap();
+                let blob = mph.to_bytes().unwrap();
+                write_u32(writer, LOOKUP_KIND_MPH).unwrap();
                 write_u64(writer, blob.len() as u64).unwrap();
                 writer.write_all(&blob).unwrap();
             }

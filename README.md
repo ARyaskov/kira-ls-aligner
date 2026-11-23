@@ -486,8 +486,10 @@ See `docs/pipeline.md` for detailed pipeline architecture and algorithmic notes.
 A: No. `-x auto` is default and uses read length + quality stats from the first batch. You can still override with `-x short/long` if needed.
 
 **Q: Are `.kiraidx` indexes zero-copy?**
-A: Reference bases, occurrence records and offsets are mmap-backed. MPH lookup
-tables are decoded into owned memory.
+A: Reference bases, occurrence records and offsets are mmap-backed. The aligner
+builds new minimizer tables with PHastR. KIRAIDX5 stores the original hashes in
+bucket order and reconstructs their exact lookup on open. KIRAIDX2 through 4
+remain readable with their original lookup tables.
 
 **Q: Can I pass multiple FASTQ files?**
 A: Yes. `mem REF READS...` accepts one or more FASTQ/FASTA files.
