@@ -504,3 +504,7 @@ A: Set `KIRA_STATS=1` to enable detailed stats and progress.
 ## License
 
 MIT
+
+## Formal verification
+
+The [Lean verification project](formal/README.md) proves properties of independent alignment models and compares an executable oracle with production Rust. The [verification matrix](formal/docs/verification-matrix.md) identifies the checked algorithms, assumptions, and heuristic boundaries.

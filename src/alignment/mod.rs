@@ -489,29 +489,31 @@ pub fn wfa_result_to_alignment(
 ) -> Option<Alignment> {
     let read_len = read_seq.len();
     let cigar = wfa_aln.cigar;
-    let (cigar_ref, cigar_query) = cigar.iter().fold((0usize, 0usize), |(r, q), op| {
-        let l = op.len as usize;
-        match op.op {
-            CigarKind::Match => (r + l, q + l),
-            CigarKind::Ins | CigarKind::SoftClip => (r, q + l),
-            CigarKind::Del | CigarKind::Skipped => (r + l, q),
+    let mut previous = None;
+    let (cigar_ref, cigar_query) = cigar.iter().try_fold((0usize, 0usize), |(r, q), op| {
+        let len = op.len as usize;
+        // WFA emits compact runs. Splitting an I or D would charge two gap openings.
+        if len == 0 || previous == Some(op.op) {
+            return None;
         }
-    });
-    // The WFA CIGAR must span the entire pattern: the engine is query-global,
-    // so every read base is an M or I op (there are no soft clips). A CIGAR that
-    // consumes a different number of query bases than the read length means the
-    // traceback terminated early (see `wfa::build_cigar`). Reject it rather than
-    // emit a malformed alignment with the wrong reference coordinates — the
-    // caller's cascade then falls through to banded SW / rescue (or the read is
-    // left unmapped), and the io SAM emitter's `consumed == seq_len` invariant
-    // is never violated.
+        previous = Some(op.op);
+        match op.op {
+            CigarKind::Match => Some((r.checked_add(len)?, q.checked_add(len)?)),
+            CigarKind::Ins => Some((r, q.checked_add(len)?)),
+            CigarKind::Del => Some((r.checked_add(len)?, q)),
+            CigarKind::SoftClip | CigarKind::Skipped => None,
+        }
+    })?;
     if cigar_query != read_len
-        || wfa_aln.text_start.saturating_add(cigar_ref) > text.len()
+        || wfa_aln.text_start.checked_add(cigar_ref) != Some(wfa_aln.text_end)
         || wfa_aln.text_end > text.len()
     {
         return None;
     }
-    let mut sw_score: i32 = 0;
+    let read_end = u32::try_from(read_len).ok()?;
+    let ref_start = u32::try_from(win_start_global.checked_add(wfa_aln.text_start)?).ok()?;
+    let ref_end = u32::try_from(win_start_global.checked_add(wfa_aln.text_end)?).ok()?;
+    let mut sw_score = 0i128;
     let mut md = MdBuilder::new();
     let mut qi = 0usize;
     let mut ti = wfa_aln.text_start;
@@ -519,47 +521,38 @@ pub fn wfa_result_to_alignment(
         let len = op.len as usize;
         match op.op {
             CigarKind::Match => {
-                for _ in 0..len {
-                    if md.column(read_seq[qi], text[ti]) {
-                        sw_score += cfg.match_score;
-                    } else {
-                        sw_score -= cfg.mismatch;
-                    }
-                    qi += 1;
-                    ti += 1;
+                let q = &read_seq[qi..qi + len];
+                let r = &text[ti..ti + len];
+                let mismatches = md.checked_columns(q, r)?;
+                sw_score += i128::from(op.len - mismatches) * i128::from(cfg.match_score)
+                    - i128::from(mismatches) * i128::from(cfg.mismatch);
+                qi += len;
+                ti += len;
+            }
+            CigarKind::Ins | CigarKind::Del => {
+                md.nm().checked_add(op.len)?;
+                sw_score -=
+                    i128::from(cfg.gap_open) + i128::from(cfg.gap_extend) * i128::from(op.len);
+                if op.op == CigarKind::Ins {
+                    md.insertion(op.len);
+                    qi += len;
+                } else {
+                    md.deletion(&text[ti..ti + len]);
+                    ti += len;
                 }
             }
-            CigarKind::Ins => {
-                sw_score -= cfg.gap_open + cfg.gap_extend * op.len as i32;
-                md.insertion(op.len);
-                qi += len;
-            }
-            CigarKind::Del => {
-                sw_score -= cfg.gap_open + cfg.gap_extend * op.len as i32;
-                md.deletion(&text[ti..ti + len]);
-                ti += len;
-            }
-            CigarKind::SoftClip => qi += len,
-            CigarKind::Skipped => {
-                md.skip();
-                ti += len;
-            }
+            CigarKind::SoftClip | CigarKind::Skipped => unreachable!("validated WFA operations"),
         }
     }
     let (nm, md) = md.finish();
-
-    // `text_start` is 0 unless ends-free leading text was enabled; honoring it
-    // keeps ref_start correct when the read aligns past the window start.
-    let ref_start_global = win_start_global + wfa_aln.text_start;
-    let ref_end_global = win_start_global + wfa_aln.text_end;
-
+    let sw_score = i32::try_from(sw_score).ok()?;
     Some(Alignment {
         kind: AlignmentKind::DpAligned,
         ref_id,
-        ref_start: ref_start_global as u32,
-        ref_end: ref_end_global as u32,
+        ref_start,
+        ref_end,
         read_start: 0,
-        read_end: read_len as u32,
+        read_end,
         cigar,
         score: sw_score,
         mapq: 0,

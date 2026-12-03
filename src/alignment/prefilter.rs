@@ -271,7 +271,7 @@ pub fn prefilter_chain(
         };
     }
 
-    // Final gate: accept ungapped only if it is score-optimal. A near-read-end indel sits in
+    // The optional probe can reject an ungapped candidate. A near-read-end indel sits in
     // the ungapped extension (outside the co-linear anchor checked above) and shows up as a few
     // mismatches; the cheap WFA score-only probe detects when a gapped alignment is strictly
     // cheaper and routes the read to the WFA traceback so the indel is placed instead of frozen.

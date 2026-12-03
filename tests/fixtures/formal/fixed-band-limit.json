@@ -1,0 +1,9 @@
+{
+  "algorithm": "fixed-band local alignment",
+  "classification": "mathematical restricted-search boundary",
+  "property": "A fixed diagonal can omit the exact local optimum.",
+  "unrestricted_request": {"op": "smith_waterman", "query": "TTA", "reference": "ACTTA"},
+  "unrestricted_score": 3,
+  "restricted_request": {"op": "banded_align", "query": "TTA", "reference": "ACTTA", "width": 0},
+  "restricted_score": 0
+}

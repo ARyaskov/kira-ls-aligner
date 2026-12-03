@@ -1,0 +1,16 @@
+{
+  "algorithm": "indel normalization and MD/NM output replay",
+  "classification": "score provenance contract",
+  "query": "TTTAAAANGGGG",
+  "original_query": "TTTAAAARGGGG",
+  "reference": "TTTCCAAAAAGGGGG",
+  "ref_start": 0,
+  "original_cigar": "3M2D4M1D5M",
+  "normalized_cigar": "3M3D9M",
+  "scoring": { "match": 2, "mismatch": 4, "open": 6, "extend": 1 },
+  "original_score": 3,
+  "replayed_score": 9,
+  "nm": 4,
+  "md": "3^CCA4G4",
+  "expectation": "The CIGAR uses one opening instead of two. Output tags replay the normalized CIGAR against the original query. Placement score and AS retain the original score."
+}

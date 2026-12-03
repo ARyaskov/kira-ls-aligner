@@ -39,6 +39,22 @@ impl From<WfaPenalties> for WfaCosts {
 }
 
 impl WfaCosts {
+    // Negative scores are outside the history. Saturating there preserves an
+    // unreachable edge even when the mathematical opening cost exceeds i32.
+    #[inline]
+    fn before_open(self, score: i32, extension: i32) -> i32 {
+        (score - self.gap_open).saturating_sub(extension)
+    }
+
+    fn valid(self, opts: WfaOptions) -> bool {
+        self.mismatch > 0
+            && self.gap_open >= 0
+            && self.ins_extend > 0
+            && self.del_extend > 0
+            && opts.max_score >= 0
+            && opts.adaptive_drop.is_none_or(|drop| drop >= 0)
+    }
+
     fn scored(cfg: super::AlignmentConfig) -> Option<Self> {
         if cfg.match_score <= 0 || cfg.mismatch <= 0 || cfg.gap_open < 0 || cfg.gap_extend <= 0 {
             return None;
@@ -382,8 +398,8 @@ fn step(
     text_len: i32,
 ) -> (WaveFront, WaveFront, WaveFront) {
     let s_x = s - pen.mismatch;
-    let s_oi = s - pen.gap_open - pen.ins_extend;
-    let s_od = s - pen.gap_open - pen.del_extend;
+    let s_oi = pen.before_open(s, pen.ins_extend);
+    let s_od = pen.before_open(s, pen.del_extend);
 
     let src_m_x = get_src(m_hist, s_x);
     let src_m_oi = get_src(m_hist, s_oi);
@@ -536,7 +552,8 @@ pub fn wfa_align_semi_global(
 
 /// Align `pattern` against `text` under affine-gap WFA with WFA2 options
 /// (adaptive pruning, ends-free leading text). The trailing text gap is always
-/// free. Returns the lowest-cost alignment whose cost ≤ `opts.max_score`.
+/// free. Unpruned search targets the minimum loss within the budget. Adaptive
+/// pruning can discard the optimum or all endpoints within that budget.
 pub fn wfa_align(
     pattern: &[u8],
     text: &[u8],
@@ -552,8 +569,11 @@ fn wfa_align_with_costs(
     pen: WfaCosts,
     opts: WfaOptions,
 ) -> Option<WfaAlignment> {
-    let m = pattern.len() as i32;
-    let n = text.len() as i32;
+    if !pen.valid(opts) {
+        return None;
+    }
+    let m = i32::try_from(pattern.len()).ok()?;
+    let n = i32::try_from(text.len()).ok()?;
     if m == 0 {
         return Some(WfaAlignment {
             score: 0,
@@ -656,16 +676,13 @@ fn retire_layer(hist: &mut History, pool: &mut Vec<Vec<i32>>, s: usize) {
     }
 }
 
-/// Exact optimal semi-global WFA **cost** in O(width · penalty-depth) memory.
+/// Semi-global WFA cost without traceback.
 ///
-/// This is a forward, linear-history WFA engine: it runs the same M/I/D
-/// recurrence as [`wfa_align`] but, because no traceback is needed,
-/// it retires score layers as soon as they fall outside the recurrence
-/// look-back window (`max(mismatch, gap_open+gap_extend)`), recycling their
-/// offset buffers. Peak heavy memory is therefore bounded by a constant number
-/// of wavefronts rather than the full O(s²) history, making it a cheap,
-/// memory-flat acceptance/cost pre-check. Returns the optimal cost, or `None`
-/// if no alignment exists within `opts.max_score`.
+/// The M/I/D recurrence and pruning policy match [`wfa_align`]. The forward
+/// pass recycles offset buffers beyond the largest mismatch, insertion-open,
+/// or deletion-open cost. History retains lightweight entries for retired layers.
+/// With pruning enabled, a surviving endpoint may have a higher loss than the
+/// unpruned optimum, or the search may exhaust the budget without an endpoint.
 pub fn wfa_score_only(
     pattern: &[u8],
     text: &[u8],
@@ -681,8 +698,11 @@ fn wfa_score_with_costs(
     pen: WfaCosts,
     opts: WfaOptions,
 ) -> Option<i32> {
-    let m = pattern.len() as i32;
-    let n = text.len() as i32;
+    if !pen.valid(opts) {
+        return None;
+    }
+    let m = i32::try_from(pattern.len()).ok()?;
+    let n = i32::try_from(text.len()).ok()?;
     if m == 0 {
         return Some(0);
     }
@@ -690,8 +710,8 @@ fn wfa_score_with_costs(
     let tbf = opts.text_begin_free.max(0).min((n - 1).max(0));
     let lookback = pen
         .mismatch
-        .max(pen.gap_open + pen.ins_extend)
-        .max(pen.gap_open + pen.del_extend);
+        .max(pen.gap_open.saturating_add(pen.ins_extend))
+        .max(pen.gap_open.saturating_add(pen.del_extend));
 
     WFA_SCRATCH.with(|scratch_cell| {
         let mut scratch = scratch_cell.borrow_mut();
@@ -889,13 +909,14 @@ fn build_cigar(
             }
             Layer::I => {
                 let mut took = false;
-                if s >= pen.gap_open + pen.ins_extend {
-                    let prev = get_layer(Layer::M, s - pen.gap_open - pen.ins_extend, k + 1);
+                let previous = pen.before_open(s, pen.ins_extend);
+                if previous >= 0 {
+                    let prev = get_layer(Layer::M, previous, k + 1);
                     if prev != NONE_OFFSET && prev + 1 == offset {
                         push_cigar(&mut ops, CigarKind::Ins, 1);
                         offset -= 1;
                         k += 1;
-                        s -= pen.gap_open + pen.ins_extend;
+                        s = previous;
                         layer = Layer::M;
                         took = true;
                     }
@@ -917,13 +938,14 @@ fn build_cigar(
             }
             Layer::D => {
                 let mut took = false;
-                if s >= pen.gap_open + pen.del_extend {
-                    let prev = get_layer(Layer::M, s - pen.gap_open - pen.del_extend, k - 1);
+                let previous = pen.before_open(s, pen.del_extend);
+                if previous >= 0 {
+                    let prev = get_layer(Layer::M, previous, k - 1);
                     if prev != NONE_OFFSET && prev == offset {
                         push_cigar(&mut ops, CigarKind::Del, 1);
                         // pattern position unchanged; text decreases by 1; k decreases
                         k -= 1;
-                        s -= pen.gap_open + pen.del_extend;
+                        s = previous;
                         layer = Layer::M;
                         took = true;
                     }

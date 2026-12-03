@@ -1,0 +1,18 @@
+{
+  "algorithm": "bounded predecessor chaining",
+  "classification": "endpoint selection policy",
+  "property": "The largest score among traceback sinks can be lower than the optimum over all endpoints.",
+  "request": {
+    "op": "chain_anchors",
+    "anchors": [
+      {"ref_id": 0, "reverse": false, "read_start": 0, "read_end": 10, "ref_start": 100, "ref_end": 110, "score": 10},
+      {"ref_id": 0, "reverse": false, "read_start": 11, "read_end": 12, "ref_start": 112, "ref_end": 113, "score": 1}
+    ],
+    "max_dist": 1000,
+    "gap_open": 2,
+    "gap_extend": 1
+  },
+  "rust_score": 8,
+  "all_endpoints_score": 10,
+  "explanation": "One base of diagonal drift costs three points against a contribution of one. Linking gives 8 and beats the second anchor alone, so the first anchor is no longer a traceback sink."
+}

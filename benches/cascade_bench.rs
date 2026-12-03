@@ -163,6 +163,41 @@ fn bench_wfa(c: &mut Criterion) {
     g.finish();
 }
 
+/// Isolate conversion and SAM tag replay from the WFA search itself.
+fn bench_wfa_conversion(c: &mut Criterion) {
+    use kira_ls_aligner::alignment::wfa::WfaAlignment;
+    use kira_ls_aligner::alignment::{AlignmentConfig, wfa_result_to_alignment};
+    use kira_ls_aligner::types::{CigarKind, CigarOp};
+
+    let read = random_dna(READ_LEN, 42);
+    let cfg = AlignmentConfig {
+        match_score: 1,
+        mismatch: 4,
+        gap_open: 6,
+        gap_extend: 1,
+        bandwidth: 50,
+        xdrop: 0,
+        clip_penalty: 5,
+    };
+    let mut g = c.benchmark_group("conversion");
+    g.throughput(Throughput::Elements(1));
+    g.bench_function("perfect_150", |b| {
+        b.iter_batched(
+            || WfaAlignment {
+                score: 0,
+                text_start: 0,
+                text_end: READ_LEN,
+                cigar: vec![CigarOp {
+                    op: CigarKind::Match,
+                    len: READ_LEN as u32,
+                }],
+            },
+            |aln| black_box(wfa_result_to_alignment(&read, &read, 0, 0, aln, cfg, false)),
+            criterion::BatchSize::SmallInput,
+        )
+    });
+    g.finish();
+}
 fn bench_byte_primitives(c: &mut Criterion) {
     let mut g = c.benchmark_group("byte_primitives");
     g.throughput(Throughput::Elements(1));
@@ -200,6 +235,7 @@ criterion_group!(
     bench_packed_scan,
     bench_myers,
     bench_wfa,
+    bench_wfa_conversion,
     bench_byte_primitives
 );
 criterion_main!(benches);

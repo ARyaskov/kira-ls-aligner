@@ -1,0 +1,15 @@
+{
+  "algorithm": "adaptive wavefront pruning",
+  "classification": "heuristic completeness boundary",
+  "property": "A valid optimum within budget can be lost when adaptive pruning discards a leading diagonal.",
+  "unpruned_request": {
+    "op": "wfa_align",
+    "query": "AC",
+    "reference": "ATTT",
+    "max_leading": 3,
+    "budget": 5
+  },
+  "unpruned_loss": 5,
+  "adaptive_drop": 0,
+  "adaptive_result": null
+}

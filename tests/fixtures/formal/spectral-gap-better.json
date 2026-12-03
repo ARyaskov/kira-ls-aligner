@@ -1,0 +1,16 @@
+{
+  "algorithm": "packed spectral acceptance",
+  "classification": "heuristic optimality boundary",
+  "property": "The spectral mismatch-position and shifted-suffix predicates can accept an ungapped alignment even when a gapped alignment scores better in the same window.",
+  "request": {
+    "op": "affine_align",
+    "query": "ACACACACAAAAAACAA",
+    "reference": "ACACACACCAAAAACAA",
+    "match": 2,
+    "mismatch": 10,
+    "open": 0,
+    "extend": 1
+  },
+  "spectral_score": 22,
+  "optimal_score": 30
+}

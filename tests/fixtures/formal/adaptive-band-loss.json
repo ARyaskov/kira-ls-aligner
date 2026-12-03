@@ -1,0 +1,46 @@
+{
+  "algorithm": "scalar banded Smith–Waterman",
+  "classification": "heuristic completeness boundary",
+  "cases": [
+    {
+      "name": "recentering follows the earlier tied column",
+      "request": {
+        "op": "adaptive_band_align", "query": "AAA", "reference": "ACAA",
+        "match": 2, "mismatch": 3, "open": 2, "extend": 1, "width": 1
+      },
+      "comparison": {"adaptive": false},
+      "restricted_score": 2,
+      "comparison_score": 4,
+      "last_row": 3,
+      "last_bounds": [1, 3],
+      "early_abort": false
+    },
+    {
+      "name": "X-drop stops before a stronger later local optimum",
+      "request": {
+        "op": "adaptive_band_align", "query": "AAAGGGCCCCCC", "reference": "AAATTTCCCCCC",
+        "match": 2, "mismatch": 3, "open": 2, "extend": 1, "width": 64, "xdrop": 1
+      },
+      "comparison": {"xdrop": 0},
+      "restricted_score": 6,
+      "comparison_score": 12,
+      "last_row": 4,
+      "last_bounds": [1, 12],
+      "early_abort": true
+    },
+    {
+      "name": "a four-base deletion exits the fixed diagonal band",
+      "request": {
+        "op": "adaptive_band_align", "query": "AAAACCCC", "reference": "AAAAGGGGCCCC",
+        "match": 2, "mismatch": 3, "open": 2, "extend": 1, "width": 1, "adaptive": false
+      },
+      "comparison": {"width": 64},
+      "restricted_score": 8,
+      "comparison_score": 10,
+      "comparison_cigar": "4M4D4M",
+      "last_row": 8,
+      "last_bounds": [7, 9],
+      "early_abort": false
+    }
+  ]
+}

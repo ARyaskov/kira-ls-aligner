@@ -1,0 +1,48 @@
+name: Aeneas translation pilot
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/formal-aeneas.yml
+      - formal/Aeneas/**
+      - formal/KiraAligner/DNA.lean
+      - src/seq.rs
+  push:
+    paths:
+      - .github/workflows/formal-aeneas.yml
+      - formal/Aeneas/**
+      - formal/KiraAligner/DNA.lean
+      - src/seq.rs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  complement:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned translator and Lean release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o aeneas-linux-x86_64.tar.gz \
+            'https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.03-bdd300b/aeneas-linux-x86_64.tar.gz'
+          curl -fsSL --retry 3 -o lean-4.36.0-linux.tar.zst \
+            'https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst'
+          sha256sum -c <<'SUMS'
+          f39b1071f4ad346a798a9bb53acc2b7fcaf672c0578a176692a28d98aa6ea270  aeneas-linux-x86_64.tar.gz
+          2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb  lean-4.36.0-linux.tar.zst
+          SUMS
+          mkdir aeneas
+          tar -xzf aeneas-linux-x86_64.tar.gz -C aeneas
+          tar --zstd -xf lean-4.36.0-linux.tar.zst
+          rustup toolchain install nightly-2026-11-25 --profile minimal
+      - name: Regenerate, check refinement, and audit its dependencies
+        shell: bash
+        run: |
+          python3 -B formal/Aeneas/verify.py \
+            "$RUNNER_TEMP/aeneas" "$RUNNER_TEMP/lean-4.36.0-linux/bin" \
+            "$RUNNER_TEMP/aeneas-check" --prepare

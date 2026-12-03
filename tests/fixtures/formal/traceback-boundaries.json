@@ -1,0 +1,10 @@
+[
+  {"case":"leading_insertion","query":"CAA","reference":"AA","score":5,"cigar":"1I2M"},
+  {"case":"leading_deletion","query":"AA","reference":"CAA","score":5,"cigar":"1D2M"},
+  {"case":"terminal_insertion","query":"AAC","reference":"AA","score":5,"cigar":"2M1I"},
+  {"case":"terminal_deletion","query":"AA","reference":"AAC","score":5,"cigar":"2M1D"},
+  {"case":"internal_long_insertion","query":"ACCCCCCCCCCCCG","reference":"AG","score":-6,"cigar":"1M12I1M"},
+  {"case":"internal_long_deletion","query":"AG","reference":"ACCCCCCCCCCCCG","score":-6,"cigar":"1M12D1M"},
+  {"case":"gap_state_tie","query":"A","reference":"C","score":-6},
+  {"case":"repeat_tie","query":"AAA","reference":"AA","score":5}
+]

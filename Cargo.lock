@@ -963,6 +963,7 @@ dependencies = [
  "noodles-sam",
  "rayon",
  "rustc-hash",
+ "serde_json",
  "sysinfo 0.40.4",
  "tempfile",
  "thiserror",

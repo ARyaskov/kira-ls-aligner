@@ -1,0 +1,10 @@
+{
+  "op": "wfa_align",
+  "query": "A",
+  "reference": "C",
+  "match": 1,
+  "mismatch": 1,
+  "open": 2147483647,
+  "extend": 3,
+  "budget": 2
+}

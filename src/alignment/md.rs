@@ -95,6 +95,22 @@ impl MdBuilder {
         hamming
     }
 
+    /// WFA conversion rejects results whose SAM edit count cannot fit its field.
+    pub(super) fn checked_columns(&mut self, read: &[u8], reference: &[u8]) -> Option<u32> {
+        let len = u32::try_from(read.len()).ok()?;
+        if self.nm.checked_add(len).is_none() {
+            let edits = read
+                .iter()
+                .zip(reference)
+                .filter(|&(q, r)| {
+                    *q != b'=' && (!q.eq_ignore_ascii_case(r) || identical_base_is_edit(*q))
+                })
+                .count();
+            self.nm.checked_add(edits as u32)?;
+        }
+        Some(self.columns(read, reference))
+    }
+
     /// `len` inserted read bases: NM only.
     #[inline]
     pub fn insertion(&mut self, len: u32) {

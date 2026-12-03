@@ -1,0 +1,43 @@
+name: Formal verification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * 0'
+
+permissions:
+  contents: read
+
+jobs:
+  proofs-and-equivalence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      KIRA_FORMAL_MAX_LENGTH: ${{ github.event_name == 'schedule' && '4' || '3' }}
+      KIRA_FORMAL_OPT_EXHAUSTIVE_LEN: ${{ github.event_name == 'schedule' && '5' || '3' }}
+      MATHLIB_NO_CACHE_ON_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kira-ls-aligner
+      - uses: actions/checkout@v4
+        with:
+          repository: ARyaskov/kira_kv_engine
+          ref: 791f696ff408800c0e390e91a92179ab296c775f
+          path: kira_kv_engine
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Lean toolchain manager
+        run: sudo apt-get update -qq && sudo apt-get install -y elan
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            kira-ls-aligner/formal/.lake/packages
+          key: ${{ runner.os }}-lean-${{ hashFiles('kira-ls-aligner/formal/lean-toolchain', 'kira-ls-aligner/formal/lake-manifest.json') }}
+      - name: Fetch pinned tactic dependencies
+        working-directory: kira-ls-aligner/formal
+        run: lake exe cache get Mathlib.Tactic.Ring Mathlib.Tactic.Linarith
+      - name: Check proofs, build oracle, and compare production Rust
+        working-directory: kira-ls-aligner
+        run: python3 formal/scripts/verify.py
