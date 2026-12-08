@@ -161,46 +161,94 @@ fn skipped_tables_overwrite_reused_results_without_touching_output_suffix() {
     }
 }
 
+fn build_current_index() -> Index {
+    Index::build(
+        reference(),
+        IndexConfig {
+            short_k: 7,
+            short_w: 3,
+            long_k: 7,
+            long_w: 3,
+            max_occ: 3,
+            build_short: true,
+            build_long: false,
+        },
+    )
+}
+
 #[test]
-fn frozen_v081_mph_index_keeps_reference_counts_slots_and_bytes() {
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/kv_engine_v081.kiraidx");
-    let loaded = Index::load(&fixture).unwrap();
-    let original = reference();
-    assert_eq!(loaded.reference.sequences.len(), original.sequences.len());
-    for (id, sequence) in original.sequences.iter().enumerate() {
-        assert_eq!(loaded.ref_bases(id), sequence.bases(None));
-        assert_eq!(loaded.reference.sequences[id].name, sequence.name);
-    }
-    assert_eq!(
-        (loaded.short.k, loaded.short.w, loaded.short.max_occ),
-        (7, 3, 3)
-    );
-    let groups = expected(&original, MinimizerConfig { k: 7, w: 3 });
-    assert_known_buckets(&loaded, &loaded.short, &groups);
-    let known: Vec<_> = groups.keys().copied().collect();
-    assert_batch_reuse(&loaded, &loaded.short, &known);
+fn index_command_builds_ptrhash_by_default_and_supports_phastr_opt_in() {
+    let fasta =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kv_engine_v081.fa");
     let directory = tempfile::tempdir().unwrap();
-    let rewritten = directory.path().join("rewritten.kiraidx");
-    loaded.save(&rewritten).unwrap();
-    assert_eq!(
-        std::fs::read(&fixture).unwrap(),
-        std::fs::read(&rewritten).unwrap()
-    );
-    let clone = loaded.clone();
-    drop(loaded);
-    assert_known_buckets(&clone, &clone.short, &groups);
+    let groups = expected(&reference(), MinimizerConfig { k: 7, w: 3 });
+    for (opt_in, expected_kind) in [
+        (None, "mph"),
+        (Some("phastr"), "phastr"),
+        (Some("0"), "sorted"),
+    ] {
+        let path = directory.path().join(format!("{expected_kind}.kiraidx"));
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_kira_ls_aligner"));
+        cmd.args(["index"])
+            .arg(&fasta)
+            .arg("-o")
+            .arg(&path)
+            .args([
+                "-x",
+                "short",
+                "--only",
+                "short",
+                "-k",
+                "7",
+                "-w",
+                "3",
+                "--max-occ",
+                "3",
+            ])
+            .env_remove("KIRA_INDEX_USE_MPH");
+        if let Some(choice) = opt_in {
+            cmd.env("KIRA_INDEX_USE_MPH", choice);
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..8], b"KIRAIDX6");
+        let loaded = Index::load(&path).unwrap();
+        assert!(
+            format!("{:?}", loaded.short)
+                .contains(&format!("hash_lookup_kind: Some({expected_kind:?})"))
+        );
+        assert_known_buckets(&loaded, &loaded.short, &groups);
+        let rewritten = directory.path().join("rewritten.kiraidx");
+        loaded.save(&rewritten).unwrap();
+        assert!(std::fs::read(rewritten).unwrap() == bytes);
+    }
+}
+
+#[test]
+fn old_index_files_require_a_rebuild() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old.kiraidx");
+    for magic in [b"KIRAIDX2", b"KIRAIDX3", b"KIRAIDX4", b"KIRAIDX5"] {
+        std::fs::write(&path, magic).unwrap();
+        let Err(error) = Index::load(&path) else {
+            panic!("accepted an obsolete index format");
+        };
+        assert!(error.to_string().contains("Rebuild the index"));
+    }
 }
 
 #[test]
 fn interrupted_serialization_preserves_existing_destination_and_removes_temporary_file() {
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/kv_engine_v081.kiraidx");
     let directory = tempfile::tempdir().unwrap();
     let destination = directory.path().join("preserved.kiraidx");
-    std::fs::copy(&fixture, &destination).unwrap();
+    build_current_index().save(&destination).unwrap();
     let original_bytes = std::fs::read(&destination).unwrap();
-    let mut invalid = Index::load(&fixture).unwrap();
+    let mut invalid = Index::load(&destination).unwrap();
     invalid.reference.sequences[0].bases = RefBases::Mmap {
         offset: invalid.mmap.as_ref().unwrap().len() + 1,
         len: 1,
@@ -217,11 +265,9 @@ fn interrupted_serialization_preserves_existing_destination_and_removes_temporar
 
 #[test]
 fn saving_over_a_live_mapped_source_preserves_the_mapping_and_file() {
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/kv_engine_v081.kiraidx");
     let directory = tempfile::tempdir().unwrap();
     let destination = directory.path().join("mapped.kiraidx");
-    std::fs::copy(&fixture, &destination).unwrap();
+    build_current_index().save(&destination).unwrap();
     let original_bytes = std::fs::read(&destination).unwrap();
     let mapped = Index::load(&destination).unwrap();
     if let Err(error) = mapped.save(&destination) {
@@ -250,9 +296,7 @@ fn saving_over_a_live_mapped_source_preserves_the_mapping_and_file() {
 fn atomic_save_respects_creation_umask_and_preserves_existing_permissions() {
     use std::os::unix::fs::PermissionsExt;
 
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/kv_engine_v081.kiraidx");
-    let index = Index::load(&fixture).unwrap();
+    let index = build_current_index();
     let directory = tempfile::tempdir().unwrap();
     let control = directory.path().join("ordinary-create");
     std::fs::File::create(&control).unwrap();
@@ -265,6 +309,7 @@ fn atomic_save_respects_creation_umask_and_preserves_existing_permissions() {
         .mode()
         & 0o777;
     assert_eq!(created_mode, ordinary_mode);
+    let original_bytes = std::fs::read(&destination).unwrap();
     std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o640)).unwrap();
     index.save(&destination).unwrap();
     let replaced_mode = std::fs::metadata(&destination)
@@ -273,8 +318,5 @@ fn atomic_save_respects_creation_umask_and_preserves_existing_permissions() {
         .mode()
         & 0o777;
     assert_eq!(replaced_mode, 0o640);
-    assert_eq!(
-        std::fs::read(&fixture).unwrap(),
-        std::fs::read(&destination).unwrap()
-    );
+    assert_eq!(original_bytes, std::fs::read(&destination).unwrap());
 }

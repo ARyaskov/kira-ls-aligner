@@ -57,12 +57,11 @@ Build index:
 kira_ls_aligner index ref.fa -o ref.kiraidx
 ```
 
-The index builder uses `kira_kv_engine` 0.9.0 and assigns minimizer buckets in
-bounded numeric batches. Index saves stream through a temporary file before
-atomic replacement, requiring directory write access and temporary disk space.
-Existing KIRAIDX2/3/4 files remain readable. A newly built MPH index requires
-this upgraded reader; an older binary using engine 0.8.1 cannot read it.
-See [the speed, memory and correctness comparison](docs/kv-engine-upgrade.md).
+The index builder uses PtrHash25 by default. Set `KIRA_INDEX_USE_MPH=phastr`
+when building an index to select PHastR, or set `KIRA_INDEX_USE_MPH=0`
+for sorted-array lookup. The selected backend is stored in the index file.
+Rebuild existing indexes with the current binary to produce KIRAIDX6 files.
+Index saves stream through a temporary file before atomic replacement.
 
 Use a prebuilt index:
 
@@ -486,10 +485,9 @@ See `docs/pipeline.md` for detailed pipeline architecture and algorithmic notes.
 A: No. `-x auto` is default and uses read length + quality stats from the first batch. You can still override with `-x short/long` if needed.
 
 **Q: Are `.kiraidx` indexes zero-copy?**
-A: Reference bases, occurrence records and offsets are mmap-backed. The aligner
-builds new minimizer tables with PHastR. KIRAIDX5 stores the original hashes in
-bucket order and reconstructs their exact lookup on open. KIRAIDX2 through 4
-remain readable with their original lookup tables.
+A: Reference bases, occurrence records and offsets are mmap-backed. PtrHash25
+lookup tables are loaded into owned memory. PHastR is reconstructed from
+the stored hashes, preserving bucket IDs.
 
 **Q: Can I pass multiple FASTQ files?**
 A: Yes. `mem REF READS...` accepts one or more FASTQ/FASTA files.

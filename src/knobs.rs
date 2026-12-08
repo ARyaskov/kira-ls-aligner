@@ -72,7 +72,7 @@ pub const KNOBS: &[Knob] = &[
     knob(
         "KIRA_INDEX_USE_MPH",
         "1",
-        "Build the PtrHash minimal perfect hash for bucket lookup; 0 = sorted-array lookup.",
+        "Minimizer bucket lookup at index build: 1 = PtrHash25, phastr = PHastR, 0 = sorted array.",
     ),
     knob(
         "KIRA_INDEX_TMPDIR",

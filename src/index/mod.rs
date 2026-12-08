@@ -17,13 +17,8 @@ use repeat::RepeatRescueIndex;
 use crate::sketch::{MinimizerConfig, minimizers};
 use crate::types::{RefBases, RefSeq, Reference, Strand};
 
-const INDEX_MAGIC: &[u8; 8] = b"KIRAIDX5";
-const INDEX_VERSION: u32 = 5;
-const INDEX_MAGIC_LEGACY_V4: &[u8; 8] = b"KIRAIDX4";
-
-/// Older magic accepted on read but never written.
-const INDEX_MAGIC_LEGACY_V2: &[u8; 8] = b"KIRAIDX2";
-const INDEX_MAGIC_LEGACY_V3: &[u8; 8] = b"KIRAIDX3";
+const INDEX_MAGIC: &[u8; 8] = b"KIRAIDX6";
+const INDEX_VERSION: u32 = 6;
 
 /// On-disk Occ record size: ref_id (u32) + pos (u32) + strand (u8) + 3 bytes padding.
 const OCC_DISK_SIZE: usize = 12;
@@ -382,36 +377,18 @@ impl MinimizerIndex {
         );
         log_memory_state(&format!("k={k} w={w} after phase C"));
 
-        let use_mph = std::env::var("KIRA_INDEX_USE_MPH")
-            .map(|v| v.trim() != "0")
-            .unwrap_or(true);
+        let backend = kv::Backend::selected();
         let t_lookup = Instant::now();
-        let (lookup, n_slots, assigned_ids): (HashLookup, usize, Option<Vec<u32>>) = if use_mph {
-            crate::kira_info!(
-                "[KIRA_INDEX] (k={k} w={w}) phase D: building PHastR over {:.1}M keys \
-                 Set KIRA_INDEX_USE_MPH=0 to use a sorted-array fallback.",
-                unique_hashes.len() as f64 / 1e6,
-            );
-            let (mph, assigned) = kv::build_mph(&unique_hashes);
-            crate::kira_info!(
-                "[KIRA_INDEX] (k={k} w={w}) phase D done in {:.1}s (PHastR and bucket IDs)",
-                t_lookup.elapsed().as_secs_f64(),
-            );
-            let n_slots = mph.len();
-            (HashLookup::PhastR(mph, None), n_slots, Some(assigned))
-        } else {
-            crate::kira_info!(
-                "[KIRA_INDEX] (k={k} w={w}) phase D: sorted-array lookup over {:.1}M keys \
-                 (KIRA_INDEX_USE_MPH=0; binary-search lookups ~100 ns each at this scale)",
-                unique_hashes.len() as f64 / 1e6,
-            );
-            let n = unique_hashes.len();
-            (
-                HashLookup::Sorted(std::mem::take(&mut unique_hashes)),
-                n,
-                None,
-            )
-        };
+        crate::kira_info!(
+            "[KIRA_INDEX] (k={k} w={w}) phase D: building {} over {:.1}M keys",
+            backend.name(),
+            unique_hashes.len() as f64 / 1e6,
+        );
+        let (lookup, n_slots, assigned_ids) = backend.build(unique_hashes);
+        crate::kira_info!(
+            "[KIRA_INDEX] (k={k} w={w}) phase D done in {:.1}s (lookup and bucket IDs)",
+            t_lookup.elapsed().as_secs_f64(),
+        );
         let t_lookup_dur = t_lookup.elapsed();
 
         let t_perm = Instant::now();
@@ -478,7 +455,6 @@ impl MinimizerIndex {
         drop(flat);
         drop(bucket_lens);
         drop(bucket_counts);
-        drop(unique_hashes); // already taken above if sorted path
         drop(assigned_ids);
 
         crate::kira_info!(
@@ -490,7 +466,7 @@ impl MinimizerIndex {
             t_extract_acc.as_secs_f64(),
             t_sort_dur.as_secs_f64(),
             t_group_dur.as_secs_f64(),
-            if use_mph { "mph" } else { "sorted" },
+            backend.name(),
             t_lookup_dur.as_secs_f64(),
             t_perm_dur.as_secs_f64(),
             t_total.elapsed().as_secs_f64(),
@@ -627,17 +603,7 @@ impl MinimizerIndex {
             .map(|(&hash, _)| hash)
             .collect();
 
-        let use_mph = std::env::var("KIRA_INDEX_USE_MPH")
-            .map(|v| v.trim() != "0")
-            .unwrap_or(true);
-        let (lookup, n_slots, assigned_ids): (HashLookup, usize, Option<Vec<u32>>) = if use_mph {
-            let (mph, assigned) = kv::build_mph(&unique_hashes);
-            let n_slots = mph.len();
-            (HashLookup::PhastR(mph, None), n_slots, Some(assigned))
-        } else {
-            let n = unique_hashes.len();
-            (HashLookup::Sorted(unique_hashes), n, None)
-        };
+        let (lookup, n_slots, assigned_ids) = kv::Backend::selected().build(unique_hashes);
 
         let mut offsets = vec![0u32; n_slots + 1];
         let mut counts = vec![0u32; n_slots];
@@ -1366,16 +1332,8 @@ impl Index {
         let mut temporary = builder.tempfile_in(parent).context("create index file")?;
         let mut cursor = BufWriter::with_capacity(64 * 1024, temporary.as_file_mut());
 
-        let uses_phastr = [&self.short, &self.long]
-            .iter()
-            .any(|idx| matches!(idx.data.hash_lookup, Some(HashLookup::PhastR(..))));
-        let (magic, version) = if uses_phastr {
-            (INDEX_MAGIC, INDEX_VERSION)
-        } else {
-            (INDEX_MAGIC_LEGACY_V4, 4)
-        };
-        cursor.write_all(magic)?;
-        write_u32(&mut cursor, version)?;
+        cursor.write_all(INDEX_MAGIC)?;
+        write_u32(&mut cursor, INDEX_VERSION)?;
 
         write_u32(&mut cursor, self.reference.sequences.len() as u32)?;
         for seq in &self.reference.sequences {
@@ -1411,40 +1369,15 @@ impl Index {
 
         let mut magic = [0u8; 8];
         cursor.read_exact(&mut magic).context("read index magic")?;
-        let is_v2 = &magic == INDEX_MAGIC_LEGACY_V2;
-        let is_v3 = &magic == INDEX_MAGIC_LEGACY_V3;
-        let is_v4 = &magic == INDEX_MAGIC_LEGACY_V4;
-        let is_v5 = &magic == INDEX_MAGIC;
-        if !is_v2 && !is_v3 && !is_v4 && !is_v5 {
-            anyhow::bail!(
-                "invalid index magic {:?} (expected KIRAIDX2 through KIRAIDX5); \
-                 rebuild the index with the current binary",
-                std::str::from_utf8(&magic).unwrap_or("<non-utf8>"),
-            );
-        }
+        anyhow::ensure!(
+            &magic == INDEX_MAGIC,
+            "unsupported index format; expected KIRAIDX6. Rebuild the index with the current binary"
+        );
         let version = read_u32(&mut cursor)?;
-        let expected_version = if is_v2 {
-            2
-        } else if is_v3 {
-            3
-        } else if is_v4 {
-            4
-        } else {
-            INDEX_VERSION
-        };
-        if version != expected_version {
-            anyhow::bail!(
-                "unsupported index version {} for magic {:?}",
-                version,
-                std::str::from_utf8(&magic).unwrap_or("<non-utf8>"),
-            );
-        }
-        if is_v2 {
-            crate::kira_info!(
-                "[KIRA_INDEX] loading legacy KIRAIDX2 index (sorted-array variant unavailable; \
-                 layout is otherwise compatible)"
-            );
-        }
+        anyhow::ensure!(
+            version == INDEX_VERSION,
+            "unsupported index version {version}; expected {INDEX_VERSION}. Rebuild the index with the current binary"
+        );
 
         let seq_count = read_u32(&mut cursor)? as usize;
         if seq_count > mmap.len() / 8 {
@@ -1472,8 +1405,8 @@ impl Index {
         }
 
         let reference = Reference { sequences };
-        let short = read_minimizer_index_mmap(&mut cursor, file_len, version)?;
-        let long = read_minimizer_index_mmap(&mut cursor, file_len, version)?;
+        let short = read_minimizer_index_mmap(&mut cursor, file_len)?;
+        let long = read_minimizer_index_mmap(&mut cursor, file_len)?;
         if cursor.position() != file_len {
             anyhow::bail!(
                 "invalid index: {} trailing byte(s)",
@@ -1598,9 +1531,7 @@ fn write_minimizer_index<W: Write + Seek>(
 fn read_minimizer_index_mmap<R: Read + Seek>(
     reader: &mut R,
     file_len: u64,
-    version: u32,
 ) -> Result<MinimizerIndex> {
-    let has_repeat_rescue = version >= 4;
     let k = read_u32(reader)? as usize;
     let w = read_u32(reader)? as usize;
     let max_occ = read_u32(reader)? as usize;
@@ -1635,7 +1566,7 @@ fn read_minimizer_index_mmap<R: Read + Seek>(
             }
             Some(HashLookup::Sorted(arr))
         }
-        LOOKUP_KIND_PHASTR if version >= 5 => {
+        LOOKUP_KIND_PHASTR => {
             let n_keys = usize::try_from(read_u64(reader)?)?;
             anyhow::ensure!(n_keys <= u32::MAX as usize, "too many PHastR keys");
             let bytes = n_keys
@@ -1652,27 +1583,23 @@ fn read_minimizer_index_mmap<R: Read + Seek>(
         other => anyhow::bail!("unknown hash-lookup kind {}", other),
     };
 
-    let bucket_counts = if has_repeat_rescue {
-        let n_counts = read_u64(reader)? as usize;
-        let count_bytes = n_counts
-            .checked_mul(4)
-            .ok_or_else(|| anyhow::anyhow!("minimizer count table size overflow"))?;
-        ensure_remaining(reader, count_bytes, file_len, "minimizer counts")?;
-        let offset = reader.stream_position()? as usize;
-        checked_advance(reader, count_bytes, file_len, "minimizer counts")?;
-        OffsetStorage::Mmap {
-            offset,
-            len: n_counts,
-        }
-    } else {
-        OffsetStorage::Owned(Vec::new())
+    let n_counts = read_u64(reader)? as usize;
+    let count_bytes = n_counts
+        .checked_mul(4)
+        .ok_or_else(|| anyhow::anyhow!("minimizer count table size overflow"))?;
+    ensure_remaining(reader, count_bytes, file_len, "minimizer counts")?;
+    let offset = reader.stream_position()? as usize;
+    checked_advance(reader, count_bytes, file_len, "minimizer counts")?;
+    let bucket_counts = OffsetStorage::Mmap {
+        offset,
+        len: n_counts,
     };
 
     let n_offsets = read_u64(reader)? as usize;
     if n_offsets == 0 {
         anyhow::bail!("invalid index: minimizer offset table is empty");
     }
-    if bucket_counts.len() != n_offsets - 1 && has_repeat_rescue {
+    if bucket_counts.len() != n_offsets - 1 {
         anyhow::bail!("invalid index: minimizer count and offset tables differ in size");
     }
     if let Some(HashLookup::PhastR(index, _)) = &hash_lookup {
@@ -1687,7 +1614,6 @@ fn read_minimizer_index_mmap<R: Read + Seek>(
     ensure_remaining(reader, offsets_bytes, file_len, "minimizer offsets")?;
     let off_offset = reader.stream_position()? as usize;
     let mut previous = 0u32;
-    let mut legacy_counts = Vec::with_capacity(if has_repeat_rescue { 0 } else { n_offsets - 1 });
     for i in 0..n_offsets {
         let offset = read_u32(reader)?;
         if i == 0 && offset != 0 {
@@ -1696,16 +1622,8 @@ fn read_minimizer_index_mmap<R: Read + Seek>(
         if offset < previous {
             anyhow::bail!("invalid index: minimizer offsets are not monotonic");
         }
-        if i > 0 && !has_repeat_rescue {
-            legacy_counts.push(offset - previous);
-        }
         previous = offset;
     }
-    let bucket_counts = if has_repeat_rescue {
-        bucket_counts
-    } else {
-        OffsetStorage::Owned(legacy_counts)
-    };
     let bucket_offsets = OffsetStorage::Mmap {
         offset: off_offset,
         len: n_offsets,
@@ -1725,14 +1643,10 @@ fn read_minimizer_index_mmap<R: Read + Seek>(
     let occ_offset = reader.stream_position()? as usize;
     checked_advance(reader, occ_bytes, file_len, "occurrence table")?;
     let flat_occs = OccStorage::Mmap { offset: occ_offset };
-    let repeat_rescue = if has_repeat_rescue {
-        match read_u32(reader)? {
-            0 => None,
-            1 => Some(RepeatRescueIndex::read(reader, file_len)?),
-            other => anyhow::bail!("invalid repeat-rescue presence marker {other}"),
-        }
-    } else {
-        None
+    let repeat_rescue = match read_u32(reader)? {
+        0 => None,
+        1 => Some(RepeatRescueIndex::read(reader, file_len)?),
+        other => anyhow::bail!("invalid repeat-rescue presence marker {other}"),
     };
 
     Ok(MinimizerIndex {
@@ -1954,55 +1868,6 @@ mod tests {
         out
     }
 
-    fn write_legacy_v3_minimizer_index(writer: &mut impl Write, idx: &MinimizerIndex) {
-        write_u32(writer, idx.k as u32).unwrap();
-        write_u32(writer, idx.w as u32).unwrap();
-        write_u32(writer, idx.max_occ as u32).unwrap();
-        match idx.data.hash_lookup.as_ref() {
-            Some(HashLookup::Mph(mph)) => {
-                write_u32(writer, LOOKUP_KIND_MPH).unwrap();
-                let blob = mph.to_bytes().unwrap();
-                write_u64(writer, blob.len() as u64).unwrap();
-                writer.write_all(&blob).unwrap();
-            }
-            Some(HashLookup::PhastR(index, _)) => {
-                // This fixture contains one hash, so the legacy MPH has the same bucket ID.
-                assert_eq!(index.len(), 1);
-                let mph = kira_kv_engine::IndexBuilder::new()
-                    .build_index_ref(&[index.keys_by_slot()[0].to_le_bytes()])
-                    .unwrap();
-                let blob = mph.to_bytes().unwrap();
-                write_u32(writer, LOOKUP_KIND_MPH).unwrap();
-                write_u64(writer, blob.len() as u64).unwrap();
-                writer.write_all(&blob).unwrap();
-            }
-            Some(HashLookup::Sorted(hashes)) => {
-                write_u32(writer, LOOKUP_KIND_SORTED).unwrap();
-                write_u64(writer, hashes.len() as u64).unwrap();
-                for hash in hashes {
-                    writer.write_all(&hash.to_le_bytes()).unwrap();
-                }
-            }
-            None => write_u32(writer, LOOKUP_KIND_NONE).unwrap(),
-        }
-        write_u64(writer, idx.data.bucket_offsets.len() as u64).unwrap();
-        for i in 0..idx.data.bucket_offsets.len() {
-            write_u32(writer, idx.data.bucket_offsets.get(i, None)).unwrap();
-        }
-        let n_occs = idx
-            .data
-            .bucket_offsets
-            .get(idx.data.bucket_offsets.len() - 1, None) as usize;
-        write_u64(writer, n_occs as u64).unwrap();
-        for i in 0..n_occs {
-            let occ = idx.data.flat_occs.get(i, None);
-            write_u32(writer, occ.ref_id).unwrap();
-            write_u32(writer, occ.pos).unwrap();
-            write_u8(writer, strand_to_u8(occ.strand)).unwrap();
-            writer.write_all(&[0; 3]).unwrap();
-        }
-    }
-
     #[test]
     fn repetitive_bucket_retains_only_cap_plus_sentinel() {
         let reference = reference(b"AAAAAAAAAAAAAAAA");
@@ -2140,39 +2005,6 @@ mod tests {
                 "hash {hash}"
             );
         }
-    }
-
-    #[test]
-    fn legacy_v3_index_loads_with_retained_counts_and_without_rescue() {
-        let index = Index::build(
-            reference(b"AAAAAAAAAAAAAAAA"),
-            IndexConfig {
-                short_k: 3,
-                short_w: 2,
-                long_k: 3,
-                long_w: 2,
-                max_occ: 3,
-                build_short: true,
-                build_long: true,
-            },
-        );
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("legacy.kiraidx");
-        let mut writer = BufWriter::new(File::create(&path).expect("create legacy index"));
-        writer.write_all(INDEX_MAGIC_LEGACY_V3).unwrap();
-        write_u32(&mut writer, 3).unwrap();
-        write_u32(&mut writer, 1).unwrap();
-        write_bytes(&mut writer, b"chr1").unwrap();
-        write_bytes(&mut writer, b"AAAAAAAAAAAAAAAA").unwrap();
-        write_legacy_v3_minimizer_index(&mut writer, &index.short);
-        write_legacy_v3_minimizer_index(&mut writer, &index.long);
-        writer.flush().unwrap();
-
-        let loaded = Index::load(path).expect("load legacy index");
-        let hash = minimizers(b"AAAAAAAAAAAAAAAA", &MinimizerConfig { k: 3, w: 2 })[0].hash;
-        assert_eq!(loaded.bucket_len(&loaded.short, hash), Some(4));
-        assert_eq!(loaded.bucket_count(&loaded.short, hash), Some(4));
-        assert_eq!(loaded.repeat_rescue_extension(&loaded.short), None);
     }
 
     #[test]
