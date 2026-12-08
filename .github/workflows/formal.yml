@@ -18,18 +18,14 @@ jobs:
       KIRA_FORMAL_OPT_EXHAUSTIVE_LEN: ${{ github.event_name == 'schedule' && '5' || '3' }}
       MATHLIB_NO_CACHE_ON_UPDATE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           path: kira-ls-aligner
-      - uses: actions/checkout@v4
-        with:
-          repository: ARyaskov/kira_kv_engine
-          ref: 791f696ff408800c0e390e91a92179ab296c775f
-          path: kira_kv_engine
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Lean toolchain manager
         run: sudo apt-get update -qq && sudo apt-get install -y elan
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.elan
