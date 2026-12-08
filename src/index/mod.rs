@@ -17,8 +17,8 @@ use repeat::RepeatRescueIndex;
 use crate::sketch::{MinimizerConfig, minimizers};
 use crate::types::{RefBases, RefSeq, Reference, Strand};
 
-const INDEX_MAGIC: &[u8; 8] = b"KIRAIDX6";
-const INDEX_VERSION: u32 = 6;
+const INDEX_MAGIC: &[u8; 8] = b"KIRAIDX1";
+const INDEX_VERSION: u32 = 1;
 
 /// On-disk Occ record size: ref_id (u32) + pos (u32) + strand (u8) + 3 bytes padding.
 const OCC_DISK_SIZE: usize = 12;
@@ -1050,7 +1050,7 @@ impl Index {
         }
     }
 
-    /// Compare reference content one contig at a time, including legacy indexes.
+    /// Compare reference content one contig at a time.
     pub(crate) fn verify_reference(&self, path: &Path) -> Result<()> {
         let mut expected = self.reference.sequences.iter();
         crate::io::visit_reference(path, |seq| {
@@ -1371,12 +1371,13 @@ impl Index {
         cursor.read_exact(&mut magic).context("read index magic")?;
         anyhow::ensure!(
             &magic == INDEX_MAGIC,
-            "unsupported index format; expected KIRAIDX6. Rebuild the index with the current binary"
+            "unsupported index format; expected {}",
+            INDEX_MAGIC.escape_ascii()
         );
         let version = read_u32(&mut cursor)?;
         anyhow::ensure!(
             version == INDEX_VERSION,
-            "unsupported index version {version}; expected {INDEX_VERSION}. Rebuild the index with the current binary"
+            "unsupported index version {version}; expected {INDEX_VERSION}"
         );
 
         let seq_count = read_u32(&mut cursor)? as usize;

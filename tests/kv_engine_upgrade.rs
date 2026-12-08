@@ -216,7 +216,8 @@ fn index_command_builds_ptrhash_by_default_and_supports_phastr_opt_in() {
             String::from_utf8_lossy(&output.stderr)
         );
         let bytes = std::fs::read(&path).unwrap();
-        assert_eq!(&bytes[..8], b"KIRAIDX6");
+        assert_eq!(&bytes[..8], b"KIRAIDX1");
+        assert_eq!(&bytes[8..12], &1u32.to_le_bytes());
         let loaded = Index::load(&path).unwrap();
         assert!(
             format!("{:?}", loaded.short)
@@ -230,15 +231,24 @@ fn index_command_builds_ptrhash_by_default_and_supports_phastr_opt_in() {
 }
 
 #[test]
-fn old_index_files_require_a_rebuild() {
+fn only_kiraidx_v1_headers_are_accepted() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("old.kiraidx");
-    for magic in [b"KIRAIDX2", b"KIRAIDX3", b"KIRAIDX4", b"KIRAIDX5"] {
-        std::fs::write(&path, magic).unwrap();
+    let path = directory.path().join("header.kiraidx");
+    build_current_index().save(&path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+
+    for (magic, version, expected_error) in [
+        (b"KIRAIDX6", 6u32, "unsupported index format"),
+        (b"KIRAIDX1", 2, "unsupported index version 2"),
+    ] {
+        let mut bytes = original.clone();
+        bytes[..8].copy_from_slice(magic);
+        bytes[8..12].copy_from_slice(&version.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
         let Err(error) = Index::load(&path) else {
-            panic!("accepted an obsolete index format");
+            panic!("accepted an unsupported index header");
         };
-        assert!(error.to_string().contains("Rebuild the index"));
+        assert!(error.to_string().contains(expected_error), "{error:#}");
     }
 }
 
