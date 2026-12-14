@@ -25,8 +25,12 @@ use std::collections::HashSet;
 use std::io::{BufRead, Write};
 
 mod calibration;
+mod truth;
+
+use truth::ObservedRead;
 
 pub use calibration::{MapqCalibration, MapqReliability};
+pub use truth::{TruthCounts, TruthDataset};
 
 /// Evaluation configuration.
 #[derive(Clone, Debug)]
@@ -135,6 +139,8 @@ pub struct EvalCounts {
     pub unknown_mapq: u64,
     /// Exact-score calibration counts for mapped primary reads with truth.
     pub mapq_reliability: MapqReliability,
+    /// Metrics available with an independent truth dataset.
+    pub independent_truth: Option<TruthCounts>,
     /// Correct placements whose CIGAR carries an insertion or deletion.
     pub indel_correct: u64,
     /// Wrong-locus placements whose CIGAR carries an insertion or deletion.
@@ -187,10 +193,26 @@ fn contig_eq(a: &str, b: &str) -> bool {
 /// Score one SAM file. `dump`, when given, receives one TSV row per primary record:
 /// `qname  category  mapq  rname  pos  truth_contig  truth_start  truth_end  indel`.
 pub fn evaluate<W: Write + ?Sized>(
+    reader: impl BufRead,
+    cfg: &EvalConfig,
+    dump: Option<&mut W>,
+) -> std::io::Result<EvalCounts> {
+    evaluate_with_truth(reader, cfg, dump, None)
+}
+
+/// Score a SAM file with optional independent truth for each primary segment.
+pub fn evaluate_with_truth<W: Write + ?Sized>(
     mut reader: impl BufRead,
     cfg: &EvalConfig,
     mut dump: Option<&mut W>,
+    mut independent_truth: Option<TruthDataset>,
 ) -> std::io::Result<EvalCounts> {
+    if cfg.tolerance < 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "placement tolerance must be nonnegative",
+        ));
+    }
     let mut counts = EvalCounts {
         thresholds: cfg
             .mapq_thresholds
@@ -241,59 +263,83 @@ pub fn evaluate<W: Write + ?Sized>(
             continue;
         }
         counts.primary += 1;
-        let truth = parse_truth_with_contigs(qname, &contigs).map_err(|message| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("SAM line {line_number}: {message} ({qname})"),
-            )
-        })?;
-        let has_indel = cigar.bytes().any(|b| b == b'I' || b == b'D');
-
-        let (category, truth_ref) = match &truth {
-            None => (Category::NoTruth, None),
-            Some(t) => {
-                counts.truth_parsed += 1;
-                if !mapped {
-                    counts.unmapped += 1;
-                    (Category::Unmapped, Some(t))
+        let legacy_indel = cigar.bytes().any(|b| matches!(b, b'I' | b'D'));
+        let (truth, concordant, has_indel) = if let Some(dataset) = independent_truth.as_mut() {
+            let comparison = dataset.observe(
+                ObservedRead {
+                    qname,
+                    flag,
+                    rname,
+                    pos,
+                    mapq,
+                    cigar,
+                },
+                fields,
+                line_number,
+                cfg.tolerance,
+            )?;
+            match comparison {
+                Some(hit) => (
+                    Some(TruthLocus {
+                        contig: hit.contig,
+                        start: hit.start,
+                        end: hit.end,
+                    }),
+                    hit.concordant,
+                    hit.has_indel,
+                ),
+                None => (None, false, false),
+            }
+        } else {
+            let truth = parse_truth_with_contigs(qname, &contigs).map_err(|message| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("SAM line {line_number}: {message} ({qname})"),
+                )
+            })?;
+            let pos0 = i64::from(pos) - 1;
+            let concordant = truth.as_ref().is_some_and(|locus| {
+                contig_eq(rname, &locus.contig)
+                    && pos0 >= locus.start.saturating_sub(cfg.tolerance)
+                    && pos0 <= locus.end.saturating_add(cfg.tolerance)
+            });
+            (truth, concordant, legacy_indel)
+        };
+        let category = if truth.is_none() {
+            Category::NoTruth
+        } else {
+            counts.truth_parsed += 1;
+            if !mapped {
+                counts.unmapped += 1;
+                Category::Unmapped
+            } else {
+                counts.unknown_mapq += u64::from(mapq == 255);
+                counts.mapq_reliability.observe(mapq, !concordant);
+                if concordant {
+                    counts.correct += 1;
+                    counts.indel_correct += u64::from(has_indel);
                 } else {
-                    if mapq == 255 {
-                        counts.unknown_mapq += 1;
+                    counts.wrong_locus += 1;
+                    counts.indel_wrong += u64::from(has_indel);
+                }
+                for (threshold, bucket) in &mut counts.thresholds {
+                    if mapq != 255 && mapq >= *threshold {
+                        if concordant {
+                            bucket.correct_ge += 1;
+                        } else {
+                            bucket.wrong_ge += 1;
+                        }
                     }
-                    let pos0 = i64::from(pos) - 1;
-                    let concordant = contig_eq(rname, &t.contig)
-                        && pos0 >= t.start.saturating_sub(cfg.tolerance)
-                        && pos0 <= t.end.saturating_add(cfg.tolerance);
-                    counts.mapq_reliability.observe(mapq, !concordant);
-                    if concordant {
-                        counts.correct += 1;
-                        if has_indel {
-                            counts.indel_correct += 1;
-                        }
-                        for (t_thresh, c) in counts.thresholds.iter_mut() {
-                            if mapq != 255 && mapq >= *t_thresh {
-                                c.correct_ge += 1;
-                            }
-                        }
-                        (Category::Correct, Some(t))
-                    } else {
-                        counts.wrong_locus += 1;
-                        if has_indel {
-                            counts.indel_wrong += 1;
-                        }
-                        for (t_thresh, c) in counts.thresholds.iter_mut() {
-                            if mapq != 255 && mapq >= *t_thresh {
-                                c.wrong_ge += 1;
-                            }
-                        }
-                        (Category::WrongLocus, Some(t))
-                    }
+                }
+                if concordant {
+                    Category::Correct
+                } else {
+                    Category::WrongLocus
                 }
             }
         };
-
         if let Some(w) = dump.as_mut() {
-            let (tc, ts, te) = match truth_ref {
+            let (tc, ts, te) = match &truth {
                 Some(t) => (t.contig.as_str(), t.start, t.end),
                 None => ("*", 0, 0),
             };
@@ -312,6 +358,7 @@ pub fn evaluate<W: Write + ?Sized>(
             )?;
         }
     }
+    counts.independent_truth = independent_truth.map(TruthDataset::finish);
     Ok(counts)
 }
 
@@ -388,6 +435,9 @@ pub fn render_report(counts: &EvalCounts) -> String {
             pct(c.correct_ge, counts.correct.max(1)),
             usable,
         ));
+    }
+    if let Some(truth) = &counts.independent_truth {
+        out.push_str(&truth.render_report());
     }
     out
 }

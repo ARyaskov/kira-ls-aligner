@@ -4,7 +4,7 @@ use std::io::{BufReader, BufWriter, Write, stdin};
 use anyhow::{Context, Result};
 
 use crate::cli::EvalArgs;
-use crate::eval::{EvalConfig, MapqCalibration, evaluate, render_report};
+use crate::eval::{EvalConfig, MapqCalibration, TruthDataset, evaluate_with_truth, render_report};
 
 /// Run the `eval` subcommand: score a SAM file against truth-in-name read ids.
 pub fn cmd_eval(args: EvalArgs) -> Result<()> {
@@ -18,8 +18,18 @@ pub fn cmd_eval(args: EvalArgs) -> Result<()> {
                 .with_context(|| format!("invalid MAPQ threshold '{s}'"))
         })
         .collect::<Result<_>>()?;
+    let independent_truth = args
+        .truth_tsv
+        .as_ref()
+        .map(|path| {
+            let reader = BufReader::new(File::open(path)?);
+            TruthDataset::read(reader)
+                .with_context(|| format!("read independent truth {}", path.display()))
+        })
+        .transpose()?;
+    let default_tolerance = if independent_truth.is_some() { 0 } else { 150 };
     let cfg = EvalConfig {
-        tolerance: args.tolerance,
+        tolerance: args.tolerance.unwrap_or(default_tolerance),
         mapq_thresholds,
     };
 
@@ -40,7 +50,7 @@ pub fn cmd_eval(args: EvalArgs) -> Result<()> {
         None => None,
     };
 
-    let counts = evaluate(reader, &cfg, dump_writer.as_mut())?;
+    let counts = evaluate_with_truth(reader, &cfg, dump_writer.as_mut(), independent_truth)?;
     if let Some(w) = dump_writer.as_mut() {
         w.flush().context("flush attribution dump")?;
     }

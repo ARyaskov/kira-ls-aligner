@@ -17,9 +17,16 @@ pub struct EvalArgs {
     #[arg(value_name = "SAM")]
     pub sam: PathBuf,
 
-    /// Positional tolerance in bp for locus concordance.
-    #[arg(long = "tolerance", default_value_t = 150)]
-    pub tolerance: i64,
+    /// Positional tolerance in bp (default 150 for truth-in-name, 0 for TSV).
+    #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
+    pub tolerance: Option<i64>,
+
+    /// Independent truth TSV with header qname, segment, contig, start, strand, cigar, tlen, stratum.
+    /// Start is zero-based. Segment is 0 for unpaired reads, 1 or 2 for mates.
+    /// CIGAR is reference-oriented and may list equivalent CIGARs separated by pipes.
+    /// Use SAM's signed TLEN convention and a dot for unassigned strata.
+    #[arg(long, value_name = "PATH")]
+    pub truth_tsv: Option<PathBuf>,
 
     /// Comma-separated MAPQ thresholds for stratified counts
     /// (simulates the caller's MAPQ filter).
