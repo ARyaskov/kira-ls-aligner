@@ -128,6 +128,7 @@ pub struct PipelineBatchOutput {
 }
 
 pub struct Pipeline {
+    pub calibration: Option<Arc<crate::eval::MapqCalibration>>,
     pub config: PipelineConfig,
     /// Optional in-memory junction annotation (`--junc-bed`).
     pub junctions: Option<Arc<JunctionIndex>>,
@@ -167,6 +168,7 @@ impl Pipeline {
             junctions: None,
             junc_bed_tolerance: 2,
             insert_estimator: estimator,
+            calibration: None,
             pool,
         }
     }
@@ -424,11 +426,12 @@ impl Pipeline {
         // when an earlier policy picked it on grounds other than score.
         let preserve_primary = self.config.primary_5p || self.config.alt_mask.is_some();
         let scored = self.pool.install_light(|| {
-            let mut scored = stage5_scoring::run_with_primary_policy(
+            let mut scored = stage5_scoring::run_calibrated(
                 align,
                 self.config.mapq.clone(),
                 pair_ctx,
                 preserve_primary,
+                self.calibration.as_deref(),
             );
             post.cap_pair_ties(&mut scored.alignments);
             scored

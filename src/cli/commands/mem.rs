@@ -674,7 +674,12 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
         return run_split_prefix(&args, cfg, split_prefix);
     }
 
-    let aligner = Aligner::new(cfg);
+    let mut aligner = Aligner::new(cfg);
+    if let Some(path) = &args.mapq_calibration {
+        aligner = aligner
+            .with_mapq_calibration(std::io::BufReader::new(std::fs::File::open(path)?))
+            .context("load MAPQ calibration")?;
+    }
 
     // An ordinary automatic sidecar may use a different minimizer window.
     // A splice-specific index can be selected explicitly with --index.

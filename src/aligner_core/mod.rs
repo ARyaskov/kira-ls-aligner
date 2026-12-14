@@ -51,10 +51,21 @@ pub struct AlignerConfig {
 
 /// Aligner orchestrator.
 pub struct Aligner {
+    calibration: Option<Arc<crate::eval::MapqCalibration>>,
     cfg: AlignerConfig,
 }
 
 impl Aligner {
+    /// Apply an empirical calibration profile within the configured MAPQ limits.
+    pub fn with_mapq_calibration(mut self, input: impl std::io::BufRead) -> Result<Self> {
+        self.calibration = Some(Arc::new(crate::eval::MapqCalibration::read(input)?));
+        Ok(self)
+    }
+
+    pub fn calibration(&self) -> Option<Arc<crate::eval::MapqCalibration>> {
+        self.calibration.clone()
+    }
+
     /// The configuration this aligner runs with.
     pub fn config(&self) -> &AlignerConfig {
         &self.cfg
@@ -241,7 +252,10 @@ fn validate_index_compatibility(index: &Index, cfg: &PipelineConfig) -> Result<(
 
 impl Aligner {
     pub fn new(cfg: AlignerConfig) -> Self {
-        Self { cfg }
+        Self {
+            cfg,
+            calibration: None,
+        }
     }
 
     pub fn run<P, R>(
@@ -333,7 +347,10 @@ impl Aligner {
         cfg.index.short_w = actual.1;
         cfg.index.long_k = actual.2;
         cfg.index.long_w = actual.3;
-        Ok(Some(Aligner { cfg }))
+        Ok(Some(Aligner {
+            cfg,
+            calibration: self.calibration.clone(),
+        }))
     }
 
     fn run_with_index<R>(
@@ -432,6 +449,7 @@ impl Aligner {
         )?;
         let mut pipeline = Pipeline::with_pool(self.cfg.pipeline.clone(), Arc::clone(&pool))
             .with_junctions(self.cfg.junctions.clone(), self.cfg.junc_bed_tolerance);
+        pipeline.calibration = self.calibration();
         let alt_mask = self.alt_mask_for(&index);
         pipeline.config.set_alt_mask(alt_mask.clone());
         if stats_enabled {
@@ -722,6 +740,7 @@ impl Aligner {
         )?;
         let mut pipeline = Pipeline::with_pool(self.cfg.pipeline.clone(), Arc::clone(&pool))
             .with_junctions(self.cfg.junctions.clone(), self.cfg.junc_bed_tolerance);
+        pipeline.calibration = self.calibration();
         let alt_mask = self.alt_mask_for(&index);
         pipeline.config.set_alt_mask(alt_mask.clone());
         let mut auto_profiles = self.cfg.auto_profiles.clone();
@@ -852,6 +871,7 @@ impl Aligner {
         )?;
         let mut pipeline = Pipeline::with_pool(self.cfg.pipeline.clone(), Arc::clone(&pool))
             .with_junctions(self.cfg.junctions.clone(), self.cfg.junc_bed_tolerance);
+        pipeline.calibration = self.calibration();
         let alt_mask = self.alt_mask_for(&index);
         pipeline.config.set_alt_mask(alt_mask.clone());
         let mut auto_profiles = self.cfg.auto_profiles.clone();

@@ -69,7 +69,7 @@ pub fn assign_mapq_with_qual(
         &cfg,
         pair_ctx,
         repeat_min_occ,
-        false,
+        PrimaryPolicy::default(),
     );
 }
 
@@ -90,8 +90,17 @@ pub fn assign_mapq_preserving_primary(
         &cfg,
         pair_ctx,
         repeat_min_occ,
-        true,
+        PrimaryPolicy {
+            preserve: true,
+            calibration: None,
+        },
     );
+}
+
+#[derive(Default)]
+pub(crate) struct PrimaryPolicy<'a> {
+    pub preserve: bool,
+    pub calibration: Option<&'a crate::eval::MapqCalibration>,
 }
 
 pub(crate) fn assign_mapq_impl(
@@ -101,12 +110,12 @@ pub(crate) fn assign_mapq_impl(
     cfg: &MapqConfig,
     pair_ctx: Option<PairMapqContext>,
     repeat_min_occ: u32,
-    preserve_primary: bool,
+    policy: PrimaryPolicy<'_>,
 ) {
     if alignments.is_empty() {
         return;
     }
-    if !preserve_primary {
+    if !policy.preserve {
         alignments.sort_by_key(|a| std::cmp::Reverse(a.score));
     }
     let best = alignments[0].score.max(1);
@@ -156,17 +165,18 @@ pub(crate) fn assign_mapq_impl(
     } else {
         i32::MAX
     };
-    let primary_mapq = compute_mapq(best, sub, cap, read_len, sub_count)
-        .min(occ_cap)
-        .min(id_cap)
-        .min(qual_cap)
-        .min(rescue_cap);
+    let ceiling = cap.min(occ_cap).min(id_cap).min(qual_cap).min(rescue_cap);
 
-    alignments[0].mapq = primary_mapq as u8;
+    alignments[0].mapq = compute_mapq(best, sub, cap, read_len, sub_count).min(ceiling) as u8;
     alignments[0].xs_score = if sub > 0 { Some(sub) } else { None };
     alignments[0].is_secondary = false;
     alignments[0].is_supplementary = false;
     apply_discordant_cap(&mut alignments[0], pair_ctx);
+    if let Some(profile) = policy.calibration {
+        alignments[0].mapq = profile.apply(alignments[0].mapq).min(ceiling as u8);
+        apply_discordant_cap(&mut alignments[0], pair_ctx);
+    }
+    let primary_mapq = i32::from(alignments[0].mapq);
 
     for aln in alignments.iter_mut().skip(1) {
         let (read_start, read_end) = original_read_interval(aln, read_len);

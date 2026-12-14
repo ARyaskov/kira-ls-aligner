@@ -26,6 +26,14 @@ pub struct EvalArgs {
     #[arg(long = "mapq-thresholds", default_value = "13,30,60")]
     pub mapq_thresholds: String,
 
+    /// Report predicted and observed mapping error rates, with Wilson intervals.
+    #[arg(long)]
+    pub mapq_reliability: bool,
+
+    /// Fit a MAPQ profile on this truth set. Validate it on held-out data.
+    #[arg(long, value_name = "PATH")]
+    pub write_mapq_calibration: Option<PathBuf>,
+
     /// Write per-read attribution rows (TSV) to this path.
     #[arg(long = "dump-attribution", value_name = "PATH")]
     pub dump_attribution: Option<PathBuf>,

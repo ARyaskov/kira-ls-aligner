@@ -10,6 +10,10 @@ use clap::Parser;
 #[derive(Parser, Debug)]
 #[command(disable_help_flag = true)]
 pub struct MemArgs {
+    /// Empirical MAPQ profile from eval --write-mapq-calibration.
+    #[arg(long, conflicts_with = "split_prefix")]
+    pub mapq_calibration: Option<PathBuf>,
+
     /// Print help.
     #[arg(long = "help", action = clap::ArgAction::Help)]
     pub help: Option<bool>,
@@ -444,6 +448,7 @@ impl MemArgs {
         read_group: Option<String>,
     ) -> Self {
         Self {
+            mapq_calibration: None,
             help: None,
             reference,
             reads,

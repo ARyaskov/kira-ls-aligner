@@ -24,6 +24,10 @@
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
 
+mod calibration;
+
+pub use calibration::{MapqCalibration, MapqReliability};
+
 /// Evaluation configuration.
 #[derive(Clone, Debug)]
 pub struct EvalConfig {
@@ -129,6 +133,8 @@ pub struct EvalCounts {
     pub wrong_locus: u64,
     /// Mapped primary records with truth and unavailable mapping quality.
     pub unknown_mapq: u64,
+    /// Exact-score calibration counts for mapped primary reads with truth.
+    pub mapq_reliability: MapqReliability,
     /// Correct placements whose CIGAR carries an insertion or deletion.
     pub indel_correct: u64,
     /// Wrong-locus placements whose CIGAR carries an insertion or deletion.
@@ -258,6 +264,7 @@ pub fn evaluate<W: Write + ?Sized>(
                     let concordant = contig_eq(rname, &t.contig)
                         && pos0 >= t.start.saturating_sub(cfg.tolerance)
                         && pos0 <= t.end.saturating_add(cfg.tolerance);
+                    counts.mapq_reliability.observe(mapq, !concordant);
                     if concordant {
                         counts.correct += 1;
                         if has_indel {

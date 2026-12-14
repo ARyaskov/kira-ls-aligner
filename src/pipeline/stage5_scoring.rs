@@ -34,6 +34,16 @@ pub fn run_with_primary_policy(
     pair_ctx: Option<PairMapqContext>,
     preserve_primary: bool,
 ) -> ScoredBatch {
+    run_calibrated(input, cfg, pair_ctx, preserve_primary, None)
+}
+
+pub(crate) fn run_calibrated(
+    input: AlignBatch,
+    cfg: MapqConfig,
+    pair_ctx: Option<PairMapqContext>,
+    preserve_primary: bool,
+    calibration: Option<&crate::eval::MapqCalibration>,
+) -> ScoredBatch {
     let reads = input.reads;
     let mut alignments = input.alignments;
     let unmapped_mate_info = input.unmapped_mate_info;
@@ -50,7 +60,10 @@ pub fn run_with_primary_policy(
                 &cfg,
                 pair_ctx,
                 read.repeat_min_occ,
-                read.pair_role != PairRole::Unpaired || preserve_primary,
+                crate::mapq::PrimaryPolicy {
+                    preserve: read.pair_role != PairRole::Unpaired || preserve_primary,
+                    calibration,
+                },
             );
         });
 
