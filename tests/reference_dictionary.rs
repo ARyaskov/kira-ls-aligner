@@ -70,3 +70,21 @@ fn index_load_canonicalizes_descriptions_and_rejects_collisions() {
         "{error:#}"
     );
 }
+
+#[test]
+fn verify_loaded_index_rejects_single_base_change_and_reordering() {
+    let dir = tempfile::tempdir().unwrap();
+    let fasta = dir.path().join("ref.fa");
+    let path = dir.path().join("ref.kiraidx");
+    std::fs::write(&fasta, ">one\nACGT\n>two\nCCCC\n").unwrap();
+    Index::try_build(read_reference(&fasta).unwrap(), IndexConfig::default())
+        .unwrap()
+        .save(&path)
+        .unwrap();
+    let index = Index::load(path).unwrap();
+    index.verify_reference(&fasta).unwrap();
+    for mismatch in [">one\nACGA\n>two\nCCCC\n", ">two\nCCCC\n>one\nACGT\n"] {
+        std::fs::write(&fasta, mismatch).unwrap();
+        assert!(index.verify_reference(&fasta).is_err());
+    }
+}

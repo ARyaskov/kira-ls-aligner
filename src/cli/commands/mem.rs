@@ -694,7 +694,7 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
             None
         }
     });
-    let load_index = |path: &std::path::Path, verify: bool| -> Result<Index> {
+    let load_index = |path: &std::path::Path| -> Result<Index> {
         let index = Index::load(path).with_context(|| format!("load index {}", path.display()))?;
         if splice_preset {
             anyhow::ensure!(
@@ -702,7 +702,7 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
                 "splice index contains no minimizer table"
             );
         }
-        if verify || splice_preset {
+        {
             index
                 .verify_reference(&args.reference)
                 .context("verify indexed reference")?;
@@ -712,7 +712,7 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
 
     let Some(kind) = fused_kind else {
         return if let Some(index_path) = resolved_index.as_ref() {
-            let index = load_index(index_path, args.index.is_none())?;
+            let index = load_index(index_path)?;
             aligner.run_loaded_index(index, &args.reads, args.output.as_ref())
         } else {
             aligner.run(&args.reference, &args.reads, args.output.as_ref())
@@ -742,7 +742,7 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
 
     // The fused path drives the pipeline itself, so it needs the index in hand.
     let index = match resolved_index.as_ref() {
-        Some(p) => load_index(p, args.index.is_none() || kind.is_cram())?,
+        Some(p) => load_index(p)?,
         None => {
             let reference = read_reference(&args.reference).context("load reference")?;
             Index::try_build(reference, index_cfg)?

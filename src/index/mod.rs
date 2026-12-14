@@ -1051,7 +1051,7 @@ impl Index {
     }
 
     /// Compare reference content one contig at a time.
-    pub(crate) fn verify_reference(&self, path: &Path) -> Result<()> {
+    pub fn verify_reference(&self, path: &Path) -> Result<()> {
         let mut expected = self.reference.sequences.iter();
         crate::io::visit_reference(path, |seq| {
             let matches = expected.next().is_some_and(|stored| {
