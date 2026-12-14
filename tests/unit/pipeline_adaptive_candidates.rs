@@ -67,6 +67,8 @@ fn exact_ties_keep_two_cached_candidates_without_redundant_tracebacks() {
     let ranking =
         two_tier_reorder(&seq[100..250], &mut None, &chains(4), &idx, config(), 0, 5).unwrap();
     assert_eq!(ranking.dp_limit, 2);
+    assert_eq!(ranking.traceback_limit(false, 10), 2);
+    assert_eq!(ranking.traceback_limit(true, 10), 4);
     assert_eq!(ranking.order, vec![0, 1, 2, 3]);
     assert!(ranking.scores.iter().all(|&s| s == Some(150)));
     assert!(
@@ -87,6 +89,7 @@ fn clear_winner_saves_tracebacks_and_keeps_measured_competitor_score() {
         two_tier_reorder(&seq[100..250], &mut None, &chains(2), &idx, config(), 0, 5).unwrap();
     assert_eq!(ranking.order, vec![1, 0]);
     assert_eq!(ranking.dp_limit, 1);
+    assert_eq!(ranking.traceback_limit(true, 10), 2);
     assert_eq!(ranking.scores, vec![Some(135), Some(150)]);
 }
 

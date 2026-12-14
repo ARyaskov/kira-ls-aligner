@@ -343,6 +343,25 @@ struct CandidateRanking {
     dp_limit: usize,
 }
 
+impl CandidateRanking {
+    fn traceback_limit(&self, paired: bool, margin: i32) -> usize {
+        if !paired {
+            return self.dp_limit;
+        }
+        let Some(best) = self.scores.iter().flatten().max() else {
+            return self.dp_limit.max(2);
+        };
+        // Individually tied placements may have different fragment geometry.
+        let competitive = self
+            .scores
+            .iter()
+            .flatten()
+            .filter(|&&s| s >= best.saturating_sub(margin.max(1)))
+            .count();
+        self.dp_limit.max(competitive.clamp(2, 5))
+    }
+}
+
 fn two_tier_reorder(
     read_fwd: &[u8],
     read_rev_cache: &mut Option<Vec<u8>>,
@@ -657,11 +676,12 @@ fn process_read_prefilter<'read, 'index>(
     });
     let effective_dp_topk = if short_read && short_topk_override.is_none() {
         two_tier_order.as_ref().map_or(effective_dp_topk, |r| {
-            if cfg.paired.is_paired() {
-                r.dp_limit.max(2)
-            } else {
-                r.dp_limit
-            }
+            let margin = cfg
+                .cfg
+                .match_score
+                .saturating_add(cfg.cfg.mismatch)
+                .saturating_mul(2);
+            r.traceback_limit(cfg.paired.is_paired(), margin)
         })
     } else {
         effective_dp_topk

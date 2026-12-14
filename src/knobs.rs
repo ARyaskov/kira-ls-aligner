@@ -152,8 +152,8 @@ pub const KNOBS: &[Knob] = &[
     ),
     knob(
         "KIRA_SHORT_DPTOPK",
-        "2",
-        "Override the adaptive 1-3 candidate traceback budget per short read.",
+        "adaptive",
+        "Override adaptive traceback (up to 3 single-end or 5 paired candidates).",
     ),
     knob(
         "KIRA_MATE_GUIDE",

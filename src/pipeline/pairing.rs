@@ -673,7 +673,7 @@ fn pair_promote_topk() -> usize {
             .ok()
             .and_then(|s| s.parse().ok())
             .filter(|&k: &usize| k >= 1)
-            .unwrap_or(2)
+            .unwrap_or(5)
     })
 }
 
