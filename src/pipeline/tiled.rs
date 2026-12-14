@@ -267,7 +267,7 @@ fn run_tiled_inner(
         } else {
             None
         };
-        let scored = stage5_scoring::run_with_primary_policy(
+        let mut scored = stage5_scoring::run_with_primary_policy(
             AlignBatch {
                 reads,
                 alignments,
@@ -278,6 +278,7 @@ fn run_tiled_inner(
             pair_ctx,
             preserve_primary,
         );
+        post.cap_pair_ties(&mut scored.alignments);
         let chunks = serialize_chunks(
             scored,
             &formatter,

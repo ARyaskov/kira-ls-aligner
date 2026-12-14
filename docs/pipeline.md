@@ -48,11 +48,10 @@ at a record that is emitted: the bwa-mem `-T` score floor (a rejected primary
 unmaps the read; a runner-up is never promoted past it), the `-5` rule
 (smallest read coordinate of a split read is primary) and the ALT policy (an
 ALT-contig primary with a primary-assembly hit within one mismatch is swapped,
-as `bwa-postalt` does). Pair re-ranking gives the concordance bonus to the
-winning pair only; `KIRA_PAIR_BONUS_ALL=1` extends it to every concordant
-combination, so a read whose mates are concordant at two loci becomes a MAPQ
-tie instead of MAPQ 20 on the tie-break (more precise, fewer callable reads —
-see the README knob table for the GIAB trade-off).
+as `bwa-postalt` does). Pair re-ranking adds the concordance bonus to each
+concordant combination's joint score. Individual alignment scores stay
+unchanged. Tied joint scores at distinct placements cap the affected ends'
+MAPQ at 0 when subsequent policies keep the selected pair.
 
 6. **Stage 5 - Scoring** (`stage5_scoring.rs`)
    - Assigns MAPQ, primary/secondary flags, and suboptimal score (`XS`).

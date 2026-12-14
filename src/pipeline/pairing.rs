@@ -450,29 +450,64 @@ fn decorate_side(
     }
 }
 
-/// Re-rank pair candidates by joint score.
+/// Re-rank pair candidates by joint score without changing the alignment scores.
 pub fn pair_rerank(
     reads: &[ReadRecord],
     alignments: &mut [Vec<Alignment>],
     cfg: &PairedConfig,
     top_k: usize,
 ) {
-    if !cfg.is_paired() || top_k == 0 {
+    rerank_with_ties(reads, alignments, cfg, top_k, |_| {});
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PairTie {
+    first_read: usize,
+    left: MatePrimaryScored,
+    right: MatePrimaryScored,
+    left_tied: bool,
+    right_tied: bool,
+}
+
+impl PairTie {
+    pub(crate) fn cap_mapq(self, alignments: &mut [Vec<Alignment>]) {
+        let [left, right] = &mut alignments[self.first_read..self.first_read + 2] else {
+            unreachable!();
+        };
+        let (Some(a), Some(b)) = (left.first(), right.first()) else {
+            return;
+        };
+        // A later rescue, score filter, or primary selection policy can change
+        // the placements. The tie only applies to the selected pair.
+        if !self.left.same_locus(&MatePrimaryScored::from_aln(a))
+            || !self.right.same_locus(&MatePrimaryScored::from_aln(b))
+        {
+            return;
+        }
+        for (side, tied) in [(left, self.left_tied), (right, self.right_tied)] {
+            if tied {
+                for aln in side {
+                    aln.mapq = 0;
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn rerank_with_ties(
+    reads: &[ReadRecord],
+    alignments: &mut [Vec<Alignment>],
+    cfg: &PairedConfig,
+    top_k: usize,
+    mut on_tie: impl FnMut(PairTie),
+) {
+    if !cfg.is_paired() || top_k == 0 || !pair_promote_enabled() {
         return;
     }
     debug_assert_eq!(reads.len(), alignments.len());
 
-    // Concordant-promote: widen candidate window and allow primary swap + MAPQ lift.
-    let promote = pair_promote_enabled();
-    let top_k = if promote {
-        pair_promote_topk().max(top_k)
-    } else {
-        top_k
-    };
-    let mapq_floor = if promote { pair_mapq_floor_cfg() } else { 0 };
-
-    let pair_bonus_base: i32 = PAIR_BONUS_BASE;
-    let pair_bonus_concordant: i32 = pair_bonus_concordant_cfg();
+    let top_k = pair_promote_topk().max(top_k);
+    let concordance_bonus = pair_bonus_concordant_cfg();
 
     let mut i = 0;
     while i + 1 < reads.len() {
@@ -484,11 +519,11 @@ pub fn pair_rerank(
             i += 1;
             continue;
         }
+        i += 2;
 
         let r1_k = alignments[r1_idx].len().min(top_k);
         let r2_k = alignments[r2_idx].len().min(top_k);
         if r1_k == 0 || r2_k == 0 {
-            i += 2;
             continue;
         }
 
@@ -501,81 +536,50 @@ pub fn pair_rerank(
             .map(MatePrimaryScored::from_aln)
             .collect();
 
-        let mut best: Option<(usize, usize, i32, i32)> = None; // (i, j, joint, bonus)
-        // With `KIRA_PAIR_BONUS_ALL=1`, every alignment that takes part in
-        // *some* concordant pairing earns the bonus, not only the winning
-        // pair's two records. MAPQ is the gap between the primary and its best
-        // competitor: when a duplicated region hosts both mates twice, both
-        // loci are concordant and the read is a tie — bonusing only the winner
-        // turns that tie into a 30-point gap and MAPQ 20. The default keeps the
-        // winner-only bonus: on GIAB HG002 chr20 the tie-break is right ~72 %
-        // of the time (seeding/two-tier order carries evidence the joint score
-        // does not), and at the caller's MAPQ ≥ 13 floor those reads are worth
-        // +61 true SNPs for +30 false (F1 0.9789 vs 0.9787). Precision-first
-        // pipelines can flip it.
-        let mut r1_bonus = vec![0i32; r1_k];
-        let mut r2_bonus = vec![0i32; r2_k];
+        let mut best = None::<(usize, usize, i64, i32)>;
+        let mut left_tied = false;
+        let mut right_tied = false;
         for (ii, a1) in r1_snap.iter().enumerate() {
             for (jj, a2) in r2_snap.iter().enumerate() {
-                let concordant = pair_is_concordant(a1, a2, cfg);
-                let bonus = if concordant {
-                    pair_bonus_base + pair_bonus_concordant
+                let bonus = if pair_is_concordant(a1, a2, cfg) {
+                    concordance_bonus
                 } else {
                     0
                 };
-                if bonus > 0 {
-                    r1_bonus[ii] = r1_bonus[ii].max(bonus);
-                    r2_bonus[jj] = r2_bonus[jj].max(bonus);
+                let joint = i64::from(a1.score) + i64::from(a2.score) + i64::from(bonus);
+                if let Some((old_i, old_j, old_joint, _)) = best {
+                    if joint < old_joint {
+                        continue;
+                    }
+                    if joint == old_joint {
+                        left_tied |= !a1.same_locus(&r1_snap[old_i]);
+                        right_tied |= !a2.same_locus(&r2_snap[old_j]);
+                        continue;
+                    }
                 }
-                let joint = a1.score.saturating_add(a2.score).saturating_add(bonus);
-                if best.map(|(_, _, bs, _)| joint > bs).unwrap_or(true) {
-                    best = Some((ii, jj, joint, bonus));
-                }
+                best = Some((ii, jj, joint, bonus));
+                left_tied = false;
+                right_tied = false;
             }
         }
 
-        if let Some((ii, jj, _, bonus)) = best {
-            if bonus > 0 {
-                if pair_bonus_all_enabled() {
-                    for (a, b) in alignments[r1_idx].iter_mut().zip(&r1_bonus) {
-                        a.score = a.score.saturating_add(*b);
-                    }
-                    for (a, b) in alignments[r2_idx].iter_mut().zip(&r2_bonus) {
-                        a.score = a.score.saturating_add(*b);
-                    }
-                } else {
-                    alignments[r1_idx][ii].score =
-                        alignments[r1_idx][ii].score.saturating_add(bonus);
-                    alignments[r2_idx][jj].score =
-                        alignments[r2_idx][jj].score.saturating_add(bonus);
-                }
+        if let Some((ii, jj, _, bonus)) = best
+            && bonus > 0
+        {
+            if left_tied || right_tied {
+                on_tie(PairTie {
+                    first_read: r1_idx,
+                    left: r1_snap[ii],
+                    right: r2_snap[jj],
+                    left_tied,
+                    right_tied,
+                });
             }
-            if promote && bonus > 0 {
-                // Lock the joint optimum into slot 0 before rescue, mate
-                // decoration, and MAPQ assignment.
-                if ii != 0 {
-                    alignments[r1_idx].swap(0, ii);
-                }
-                if jj != 0 {
-                    alignments[r2_idx].swap(0, jj);
-                }
-                if mapq_floor > 0 {
-                    if let Some(a) = alignments[r1_idx].first_mut() {
-                        a.mapq = a.mapq.max(mapq_floor);
-                    }
-                    if let Some(a) = alignments[r2_idx].first_mut() {
-                        a.mapq = a.mapq.max(mapq_floor);
-                    }
-                }
-            }
+            alignments[r1_idx].swap(0, ii);
+            alignments[r2_idx].swap(0, jj);
         }
-
-        i += 2;
     }
 }
-
-/// Concordance bonus base — applied to any in-window pair to nudge the joint scorer toward.
-const PAIR_BONUS_BASE: i32 = 0;
 
 /// Extra bonus when the (R1[i], R2[j]) cross-product is fully concordant.
 const PAIR_BONUS_CONCORDANT: i32 = 30;
@@ -588,18 +592,6 @@ fn pair_promote_enabled() -> bool {
         std::env::var("KIRA_PAIR_PROMOTE")
             .map(|s| s != "0" && !s.eq_ignore_ascii_case("false") && !s.eq_ignore_ascii_case("off"))
             .unwrap_or(true)
-    })
-}
-
-/// `KIRA_PAIR_BONUS_ALL` — give the concordance bonus to every alignment that
-/// forms a concordant pair, not just the winning pair's records (default off;
-/// see the comment in [`pair_rerank`]).
-fn pair_bonus_all_enabled() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| {
-        std::env::var("KIRA_PAIR_BONUS_ALL")
-            .map(|s| s == "1" || s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("on"))
-            .unwrap_or(false)
     })
 }
 
@@ -626,17 +618,6 @@ fn pair_bonus_concordant_cfg() -> i32 {
     })
 }
 
-/// `KIRA_PAIR_MAPQ` — MAPQ floor applied to a promoted concordant primary (0 = no boost).
-fn pair_mapq_floor_cfg() -> u8 {
-    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *V.get_or_init(|| {
-        std::env::var("KIRA_PAIR_MAPQ")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0)
-    })
-}
-
 /// Lightweight view of an alignment used during pair re-ranking.
 #[derive(Clone, Copy, Debug)]
 struct MatePrimaryScored {
@@ -656,6 +637,12 @@ impl MatePrimaryScored {
             is_rev: a.is_rev,
             score: a.score,
         }
+    }
+
+    fn same_locus(&self, other: &Self) -> bool {
+        self.ref_id == other.ref_id
+            && self.ref_start == other.ref_start
+            && self.is_rev == other.is_rev
     }
 }
 

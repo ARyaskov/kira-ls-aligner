@@ -29,8 +29,8 @@ use crate::io::{OutputConfig, SamFormatter};
 use crate::mapq::MapqConfig;
 use crate::pipeline::insert_estimate::InsertEstimator;
 use crate::pipeline::pairing::{
-    PairedConfig, RescueConfig, apply_pairing, pair_rerank, rescue_discordant_pairs_with_ref,
-    rescue_unmapped_mates_with_ref,
+    PairTie, PairedConfig, RescueConfig, apply_pairing, rerank_with_ties,
+    rescue_discordant_pairs_with_ref, rescue_unmapped_mates_with_ref,
 };
 use crate::pipeline::stage1_sketch::{SketchBatchStats, SketchConfig};
 use crate::pipeline::stage2_seeding::{RepeatCountBlock, SeedBatchStats, run_fused_with_counts};
@@ -424,12 +424,14 @@ impl Pipeline {
         // when an earlier policy picked it on grounds other than score.
         let preserve_primary = self.config.primary_5p || self.config.alt_mask.is_some();
         let scored = self.pool.install_light(|| {
-            stage5_scoring::run_with_primary_policy(
+            let mut scored = stage5_scoring::run_with_primary_policy(
                 align,
                 self.config.mapq.clone(),
                 pair_ctx,
                 preserve_primary,
-            )
+            );
+            post.cap_pair_ties(&mut scored.alignments);
+            scored
         });
         let align_stats = scored.stats.clone();
         stages[4] = t4.elapsed();
@@ -520,6 +522,15 @@ pub struct PostAlignOutcome {
     /// `paired_cfg` refined by this batch's proper pairs, if the estimator
     /// locked on them.
     pub paired_cfg: PairedConfig,
+    pair_ties: Vec<PairTie>,
+}
+
+impl PostAlignOutcome {
+    pub fn cap_pair_ties(&self, alignments: &mut [Vec<Alignment>]) {
+        for tie in &self.pair_ties {
+            tie.cap_mapq(alignments);
+        }
+    }
 }
 
 impl PostAlignPolicy<'_> {
@@ -555,8 +566,11 @@ impl PostAlignPolicy<'_> {
         let rescue_unmapped = tru.elapsed();
 
         let tpr = Instant::now();
+        let mut pair_ties = Vec::new();
         if !cfg.skip_pairing {
-            pair_rerank(reads, alignments, paired_cfg, cfg.dp_topk.max(2));
+            rerank_with_ties(reads, alignments, paired_cfg, cfg.dp_topk.max(2), |tie| {
+                pair_ties.push(tie);
+            });
         }
         let pair_rerank_t = tpr.elapsed();
 
@@ -622,6 +636,7 @@ impl PostAlignPolicy<'_> {
             rescue_discordant,
             apply_pairing: apply_pairing_t,
             paired_cfg: refined.unwrap_or(*paired_cfg),
+            pair_ties,
         }
     }
 }

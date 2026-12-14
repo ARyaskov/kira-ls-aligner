@@ -189,6 +189,7 @@ fn dummy_aln_score(
 ) -> Alignment {
     let mut a = dummy_aln(ref_id, ref_start, ref_end, is_rev);
     a.score = score;
+    a.as_score = score;
     a
 }
 
@@ -207,9 +208,9 @@ fn rerank_keeps_concordant_pair_at_slot_0() {
         vec![dummy_aln_score(0, 350, 500, true, 145)],
     ];
     pair_rerank(&reads, &mut alns, &cfg, 5);
-    // Slot 0 of R1 stays on chr0. Score was boosted by 30/2=15.
     assert_eq!(alns[0][0].ref_id, 0);
-    assert!(alns[0][0].score >= 150);
+    assert_eq!(alns[0][0].score, 150);
+    assert_eq!(alns[1][0].score, 145);
 }
 
 #[test]
@@ -227,20 +228,67 @@ fn rerank_promotes_pair_consistent_alternative() {
         vec![dummy_aln_score(0, 350, 500, true, 140)],
     ];
     pair_rerank(&reads, &mut alns, &cfg, 5);
-    let chr0_score = alns[0]
-        .iter()
-        .find(|a| a.ref_id == 0)
-        .map(|a| a.score)
-        .unwrap();
-    let chr1_score = alns[0]
-        .iter()
-        .find(|a| a.ref_id == 1)
-        .map(|a| a.score)
-        .unwrap();
-    assert!(
-        chr0_score > chr1_score,
-        "concordant alt (chr0={chr0_score}) didn't overtake lone primary (chr1={chr1_score})"
-    );
+    assert_eq!(alns[0][0].ref_id, 0);
+    assert_eq!(alns[0][0].score, 180);
+    assert_eq!(alns[0][0].as_score, 180);
+    assert_eq!(alns[0][1].score, 200);
+    assert_eq!(alns[1][0].score, 140);
+}
+
+#[test]
+fn equal_joint_scores_at_different_loci_cap_both_ends() {
+    let cfg = PairedConfig {
+        mode: IngestMode::TwoFile,
+        ..PairedConfig::default()
+    };
+    let reads = [dummy_read("r", PairRole::R1), dummy_read("r", PairRole::R2)];
+    let mut alns = [
+        vec![
+            dummy_aln_score(0, 100, 250, false, 150),
+            dummy_aln_score(1, 100, 250, false, 145),
+        ],
+        vec![
+            dummy_aln_score(1, 350, 500, true, 150),
+            dummy_aln_score(0, 350, 500, true, 145),
+        ],
+    ];
+    let mut ties = Vec::new();
+    rerank_with_ties(&reads, &mut alns, &cfg, 5, |tie| ties.push(tie));
+    assert_eq!(alns[0][0].ref_id, 0);
+    assert_eq!(alns[1][0].ref_id, 0);
+    assert_eq!(ties.len(), 1);
+
+    // A downstream change to either primary invalidates this evidence.
+    alns[1].swap(0, 1);
+    ties[0].cap_mapq(&mut alns);
+    assert_eq!(alns[0][0].mapq, 60);
+    assert_eq!(alns[1][0].mapq, 60);
+    alns[1].swap(0, 1);
+
+    ties[0].cap_mapq(&mut alns);
+    assert_eq!(alns[0][0].mapq, 0);
+    assert_eq!(alns[1][0].mapq, 0);
+}
+
+#[test]
+fn joint_score_tie_caps_only_the_end_with_an_alternative_location() {
+    let cfg = PairedConfig {
+        mode: IngestMode::TwoFile,
+        ..PairedConfig::default()
+    };
+    let reads = [dummy_read("r", PairRole::R1), dummy_read("r", PairRole::R2)];
+    let mut alns = [
+        vec![dummy_aln_score(0, 100, 250, false, 150)],
+        vec![
+            dummy_aln_score(0, 350, 500, true, 150),
+            dummy_aln_score(0, 375, 525, true, 150),
+        ],
+    ];
+    rerank_with_ties(&reads, &mut alns.clone(), &cfg, 5, |tie| {
+        tie.cap_mapq(&mut alns);
+    });
+    assert_eq!(alns[0][0].mapq, 60);
+    assert_eq!(alns[1][0].mapq, 0);
 }
 
 #[test]

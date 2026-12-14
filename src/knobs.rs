@@ -315,16 +315,6 @@ pub const KNOBS: &[Knob] = &[
     ),
     knob("KIRA_PAIR_BONUS", "30", "Concordant joint-score bonus."),
     knob(
-        "KIRA_PAIR_BONUS_ALL",
-        "0",
-        "Give the concordance bonus to every concordant pair, not only the winner (ties -> MAPQ 0).",
-    ),
-    knob(
-        "KIRA_PAIR_MAPQ",
-        "0",
-        "MAPQ floor applied to a promoted concordant primary; 0 = no boost.",
-    ),
-    knob(
         "KIRA_RESCUE_WIDE",
         "0",
         "After a banded mate-rescue attempt misses its bar, also run a full-window SW.",
