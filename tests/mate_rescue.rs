@@ -179,6 +179,69 @@ fn rescues_unmapped_r2_inside_insert_window() {
 }
 
 #[test]
+fn rescues_short_mates_only_with_sufficient_anchor_score() {
+    let reference = synth_reference();
+    let index = build_index(&reference);
+    let bases = reference.sequences[0].bases(None);
+    let paired = PairedConfig {
+        mode: IngestMode::TwoFile,
+        ..PairedConfig::default()
+    };
+
+    for len in [50, 75, 100, 150] {
+        let target: Vec<u8> = bases[700..700 + len]
+            .iter()
+            .rev()
+            .map(|&base| match base {
+                b'A' => b'T',
+                b'C' => b'G',
+                b'G' => b'C',
+                b'T' => b'A',
+                _ => unreachable!(),
+            })
+            .collect();
+        let reads = [
+            mk_paired_read("p", bases[500..500 + len].to_vec(), PairRole::R1),
+            mk_paired_read("p", target, PairRole::R2),
+        ];
+        let end = 500 + len as u32;
+        for match_score in [1, 2] {
+            let align = AlignmentConfig {
+                match_score,
+                ..align_cfg()
+            };
+            let mut good = [
+                vec![mk_aln(0, 500, end, false, len as i32 * match_score)],
+                vec![],
+            ];
+            let mut poor = [
+                vec![mk_aln(0, 500, end, false, (len as i32 / 2) * match_score)],
+                vec![],
+            ];
+            for alignments in [&mut good, &mut poor] {
+                rescue_unmapped_mates(
+                    &reads,
+                    alignments,
+                    &index,
+                    &paired,
+                    align,
+                    RescueConfig::default(),
+                );
+            }
+            let rescued = &good[1][0];
+            assert_eq!(rescued.kind, AlignmentKind::Rescued);
+            assert_eq!(rescued.ref_start, 700, "read length {len}");
+            assert_eq!(rescued.ref_end, 700 + len as u32, "read length {len}");
+            assert!(rescued.is_rev);
+            assert!(
+                poor[1].is_empty(),
+                "accepted weak anchor at read length {len}"
+            );
+        }
+    }
+}
+
+#[test]
 fn skips_rescue_when_both_mapped() {
     let reference = synth_reference();
     let index = build_index(&reference);

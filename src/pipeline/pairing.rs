@@ -199,7 +199,9 @@ struct MatePrimary {
     is_rev: bool,
 }
 
-/// Mate-rescue threshold knobs.
+/// Mate-rescue score thresholds on the scale of a 150-base read with
+/// match reward 1. For shorter reads the thresholds scale with the number
+/// of bases available, and with the configured reward per match.
 #[derive(Clone, Copy, Debug)]
 pub struct RescueConfig {
     pub min_anchor_score: i32,
@@ -213,6 +215,20 @@ impl Default for RescueConfig {
             min_rescued_score: 80,
         }
     }
+}
+
+fn rescue_score_floor(threshold: i32, read_len: usize, cfg: AlignmentConfig) -> i32 {
+    const STANDARD_READ_LEN: i64 = 150;
+    if threshold <= 0 {
+        return threshold;
+    }
+    let match_reward = i64::from(cfg.match_score.max(1));
+    let available = read_len.min(STANDARD_READ_LEN as usize) as i64;
+    let scaled = i64::from(threshold)
+        .saturating_mul(match_reward)
+        .saturating_mul(available);
+    (scaled.saturating_add(STANDARD_READ_LEN - 1) / STANDARD_READ_LEN).min(i64::from(i32::MAX))
+        as i32
 }
 
 /// Reference window in which the mate of an anchor alignment is expected.
@@ -324,14 +340,21 @@ pub fn rescue_unmapped_mates_with_ref(
                     _ => return,
                 };
 
-            let anchor_score = aln_pair[anchor_local][0].score;
-            if anchor_score < rescue_cfg.min_anchor_score {
+            let anchor = &aln_pair[anchor_local][0];
+            if anchor.score
+                < rescue_score_floor(
+                    rescue_cfg.min_anchor_score,
+                    read_pair[anchor_local].seq.len(),
+                    align_cfg,
+                )
+            {
                 return;
             }
-            let anchor_ref_id = aln_pair[anchor_local][0].ref_id;
-            let anchor_ref_start = aln_pair[anchor_local][0].ref_start;
-            let anchor_ref_end = aln_pair[anchor_local][0].ref_end;
-            let anchor_is_rev = aln_pair[anchor_local][0].is_rev;
+            let anchor = MatePrimaryScored::from_aln(anchor);
+            let anchor_ref_id = anchor.ref_id;
+            let anchor_ref_start = anchor.ref_start;
+            let anchor_ref_end = anchor.ref_end;
+            let anchor_is_rev = anchor.is_rev;
 
             let ref_seq = reference.sequences[anchor_ref_id as usize].bases(mmap);
             let ref_len = ref_seq.len() as i64;
@@ -365,8 +388,9 @@ pub fn rescue_unmapped_mates_with_ref(
                 anchor_ref_id,
                 target_is_rev,
                 align_cfg,
-                rescue_cfg.min_rescued_score,
-            ) {
+                rescue_score_floor(rescue_cfg.min_rescued_score, target_seq.len(), align_cfg),
+            ) && pair_is_concordant(&anchor, &MatePrimaryScored::from_aln(&aln), cfg)
+            {
                 // Mark as rescue-placed so MAPQ assignment ceiling-caps it; the
                 // old `aln.mapq = 30` here was a dead store (stage-5 recomputes MAPQ).
                 aln.kind = crate::types::AlignmentKind::Rescued;
@@ -761,14 +785,21 @@ pub fn rescue_discordant_pairs_with_ref(
                 }
             };
 
-            let anchor_score = aln_pair[anchor_local][0].score;
-            if anchor_score < rescue_cfg.min_anchor_score {
+            let anchor = &aln_pair[anchor_local][0];
+            if anchor.score
+                < rescue_score_floor(
+                    rescue_cfg.min_anchor_score,
+                    read_pair[anchor_local].seq.len(),
+                    align_cfg,
+                )
+            {
                 return;
             }
-            let anchor_ref_id = aln_pair[anchor_local][0].ref_id;
-            let anchor_ref_start = aln_pair[anchor_local][0].ref_start as i64;
-            let anchor_ref_end = aln_pair[anchor_local][0].ref_end as i64;
-            let anchor_is_rev = aln_pair[anchor_local][0].is_rev;
+            let anchor = MatePrimaryScored::from_aln(anchor);
+            let anchor_ref_id = anchor.ref_id;
+            let anchor_ref_start = anchor.ref_start as i64;
+            let anchor_ref_end = anchor.ref_end as i64;
+            let anchor_is_rev = anchor.is_rev;
             let target_current_score = aln_pair[target_local][0].score;
 
             let ref_seq = reference.sequences[anchor_ref_id as usize].bases(mmap);
@@ -796,7 +827,9 @@ pub fn rescue_discordant_pairs_with_ref(
                 &read_pair[target_local].seq
             };
 
-            let min_score = rescue_cfg.min_rescued_score.max(target_current_score);
+            let min_score =
+                rescue_score_floor(rescue_cfg.min_rescued_score, target_seq.len(), align_cfg)
+                    .max(target_current_score);
             if let Some(mut aln) = align_in_window(
                 target_seq,
                 ref_window,
@@ -805,7 +838,8 @@ pub fn rescue_discordant_pairs_with_ref(
                 target_is_rev,
                 align_cfg,
                 min_score,
-            ) {
+            ) && pair_is_concordant(&anchor, &MatePrimaryScored::from_aln(&aln), cfg)
+            {
                 // Mark as rescue-placed so MAPQ assignment ceiling-caps it; the
                 // old `aln.mapq = 30` here was a dead store (stage-5 recomputes MAPQ).
                 aln.kind = crate::types::AlignmentKind::Rescued;
