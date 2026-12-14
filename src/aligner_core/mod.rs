@@ -66,6 +66,30 @@ impl Aligner {
         self.calibration.clone()
     }
 
+    /// Register a downstream program after the fused aligner in SAM provenance.
+    pub fn with_downstream_program(mut self, id: &str, version: &str) -> Result<Self> {
+        anyhow::ensure!(
+            !id.is_empty()
+                && !version.is_empty()
+                && [id, version]
+                    .iter()
+                    .all(|s| s.bytes().all(|b| b.is_ascii_graphic())),
+            "invalid SAM program identifier or version"
+        );
+        let header = self.cfg.header.get_or_insert_with(HeaderConfig::default);
+        anyhow::ensure!(
+            header
+                .pg_lines
+                .iter()
+                .any(|pg| pg.starts_with("ID:kira-ls-aligner\t")),
+            "missing aligner program"
+        );
+        header.pg_lines.push(format!(
+            "ID:{id}\tPN:{id}\tVN:{version}\tPP:kira-ls-aligner"
+        ));
+        Ok(self)
+    }
+
     /// The configuration this aligner runs with.
     pub fn config(&self) -> &AlignerConfig {
         &self.cfg

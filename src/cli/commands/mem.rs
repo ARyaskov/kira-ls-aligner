@@ -216,7 +216,7 @@ pub fn build_short_pe_aligner(
     let mut header = HeaderConfig::default();
     header.read_group = p.read_group.clone();
     header.pg_lines.push(format!(
-        "ID:kira-bt-solid\tPN:kira-bt\tVN:{}\tCL:kira-bt solid (fused)",
+        "ID:kira-ls-aligner\tPN:kira-ls-aligner\tVN:{}",
         env!("CARGO_PKG_VERSION")
     ));
 

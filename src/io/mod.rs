@@ -1370,7 +1370,7 @@ impl SamFormatter {
     }
 }
 
-fn unmapped_fields(mate: Option<&MateInfo>) -> (u16, Option<(u32, u32)>) {
+pub fn unmapped_fields(mate: Option<&MateInfo>) -> (u16, Option<(u32, u32)>) {
     let mut flag = 0x4;
     let Some(mate) = mate else {
         return (flag, None);
@@ -1396,7 +1396,7 @@ fn unmapped_fields(mate: Option<&MateInfo>) -> (u16, Option<(u32, u32)>) {
     (flag, placement)
 }
 
-fn mapped_mate_fields(aln: &Alignment) -> (Option<(u32, u32)>, i32) {
+pub fn mapped_mate_fields(aln: &Alignment) -> (Option<(u32, u32)>, i32) {
     if !aln.mate.is_paired {
         return (None, 0);
     }
@@ -1515,7 +1515,7 @@ fn append_fastq_comment(buf: &mut Vec<u8>, record_start: usize, read: &ReadRecor
 }
 
 /// Lengths of the leading and trailing soft clips of a CIGAR.
-fn terminal_softclips(ops: &[CigarOp]) -> (u32, u32) {
+pub fn terminal_softclips(ops: &[CigarOp]) -> (u32, u32) {
     let lead = match ops.first() {
         Some(op) if op.op == CigarKind::SoftClip => op.len,
         _ => 0,
@@ -1540,7 +1540,7 @@ fn append_reverse_complement_range(
     append_reverse_complement(buf, &seq[n - keep_end..n - keep_start]);
 }
 
-pub(crate) fn append_reverse_complement(buf: &mut Vec<u8>, seq: &[u8]) {
+pub fn append_reverse_complement(buf: &mut Vec<u8>, seq: &[u8]) {
     buf.extend(seq.iter().rev().map(|&b| match b {
         b'A' => b'T',
         b'a' => b't',
@@ -1727,7 +1727,7 @@ pub(crate) fn append_cigar_ops(buf: &mut Vec<u8>, ops: &[CigarOp]) {
 
 /// Bytes of the read consumed by a CIGAR: M, I, S, =, X consume query.
 #[inline]
-fn cigar_query_consumed(ops: &[CigarOp]) -> u64 {
+pub fn cigar_query_consumed(ops: &[CigarOp]) -> u64 {
     let mut n = 0u64;
     for op in ops {
         match op.op {
@@ -1787,7 +1787,7 @@ fn terminal_cigar_op(i: usize, len: usize) -> bool {
 /// Build a SAM bitwise FLAG from an Alignment. With bwa-mem `-M`
 /// (`split_as_secondary`) a supplementary segment is flagged 0x100
 /// (secondary) instead of 0x800, for tools that predate supplementary records.
-pub(crate) fn sam_flag_with(aln: &Alignment, split_as_secondary: bool) -> u16 {
+pub fn sam_flag_with(aln: &Alignment, split_as_secondary: bool) -> u16 {
     let mut flag = 0u16;
     if aln.mate.is_paired {
         flag |= 0x1;
