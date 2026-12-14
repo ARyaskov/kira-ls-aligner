@@ -29,7 +29,7 @@ use crate::io::{OutputConfig, SamFormatter};
 use crate::mapq::MapqConfig;
 use crate::pipeline::insert_estimate::InsertEstimator;
 use crate::pipeline::pairing::{
-    PairTie, PairedConfig, RescueConfig, apply_pairing, rerank_with_ties,
+    PairTie, PairedConfig, RescueConfig, apply_pairing, rerank_batch,
     rescue_discordant_pairs_with_ref, rescue_unmapped_mates_with_ref,
 };
 use crate::pipeline::stage1_sketch::{SketchBatchStats, SketchConfig};
@@ -565,13 +565,18 @@ impl PostAlignPolicy<'_> {
         }
         let rescue_unmapped = tru.elapsed();
 
-        let tpr = Instant::now();
-        let mut pair_ties = Vec::new();
-        if !cfg.skip_pairing {
-            rerank_with_ties(reads, alignments, paired_cfg, cfg.dp_topk.max(2), |tie| {
-                pair_ties.push(tie);
-            });
+        // A concordance bonus cannot make an ineligible placement reportable.
+        if paired_cfg.is_paired() && !cfg.skip_pairing && cfg.min_output_score > i32::MIN {
+            apply_min_output_score(alignments, cfg.min_output_score);
         }
+
+        let tpr = Instant::now();
+        let pair_ties = if cfg.skip_pairing || !paired_cfg.is_paired() {
+            Vec::new()
+        } else {
+            self.pool
+                .install_compute(|| rerank_batch(reads, alignments, paired_cfg, cfg.dp_topk.max(2)))
+        };
         let pair_rerank_t = tpr.elapsed();
 
         let trd = Instant::now();
@@ -792,6 +797,58 @@ mod policy_tests {
 
     fn read(len: usize) -> ReadRecord {
         ReadRecord::new_unpaired("r".into(), vec![b'A'; len], None)
+    }
+
+    #[test]
+    fn subfloor_concordant_candidate_cannot_displace_a_reportable_primary() {
+        use crate::cli::commands::mem::{FusedAlignerParams, build_short_pe_aligner};
+        use crate::types::{PairRole, Reference};
+        let (aligner, _) = build_short_pe_aligner(&FusedAlignerParams {
+            reference: "fixture.fa".into(),
+            index: None,
+            threads: 1,
+            num_p_threads: None,
+            num_e_threads: None,
+            batch_bases: 1000,
+            read_group: None,
+            paired: true,
+            interleaved: false,
+            insert_size: None,
+            insert_window: "0,1000".into(),
+            n_read_files: 2,
+        })
+        .unwrap();
+        let mut config = aligner.config().pipeline.clone();
+        config.skip_mate_rescue = true;
+        let pool = super::DualPool::homogeneous(1).unwrap();
+        let reference = Reference {
+            sequences: (0..2)
+                .map(|i| crate::types::RefSeq {
+                    name: format!("c{i}"),
+                    bases: crate::types::RefBases::Owned(vec![b'A'; 2000]),
+                })
+                .collect(),
+        };
+        let policy = super::PostAlignPolicy {
+            config: &config,
+            reference: &reference,
+            mmap: None,
+            pool: &pool,
+        };
+        let mut reads = [read(150), read(150)];
+        reads[0].pair_role = PairRole::R1;
+        reads[1].pair_role = PairRole::R2;
+        for (candidate, expected) in [(25, 1), (31, 0)] {
+            let mut right = aln(0, 150, 0, 150, true);
+            right.ref_start += 200;
+            right.ref_end += 200;
+            let mut alns = [
+                vec![aln(1, 50, 0, 150, false), aln(0, candidate, 0, 150, false)],
+                vec![right],
+            ];
+            policy.apply(&reads, &mut alns, &mut [None, None], &config.paired, None);
+            assert_eq!(alns[0][0].ref_id, expected);
+        }
     }
 
     #[test]

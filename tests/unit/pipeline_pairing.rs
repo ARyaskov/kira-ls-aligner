@@ -310,6 +310,59 @@ fn rerank_no_bonus_when_all_combos_discordant() {
 }
 
 #[test]
+fn batch_rerank_matches_serial_choices_and_tie_caps() {
+    let cfg = PairedConfig {
+        mode: IngestMode::TwoFile,
+        ..PairedConfig::default()
+    };
+    for mixed_roles in [false, true] {
+        let mut reads = Vec::new();
+        let mut alignments = Vec::new();
+        if mixed_roles {
+            reads.push(dummy_read("u", PairRole::Unpaired));
+            alignments.push(vec![dummy_aln_score(0, 1, 151, false, 150)]);
+        }
+        for i in 0..260 {
+            reads.extend([dummy_read("r", PairRole::R1), dummy_read("r", PairRole::R2)]);
+            let mut left = vec![dummy_aln_score(0, 100, 250, false, 150)];
+            let mut right = vec![dummy_aln_score(0, 350, 500, true, 145)];
+            if i % 3 != 0 {
+                left.push(dummy_aln_score(1, 100, 250, false, 145));
+                right.insert(0, dummy_aln_score(1, 350, 500, true, 150));
+            }
+            if i % 3 == 2 {
+                right[0].score += 1;
+            }
+            alignments.extend([left, right]);
+        }
+        let mut serial = alignments.clone();
+        let mut ties = Vec::new();
+        rerank_with_ties(&reads, &mut serial, &cfg, 5, |tie| ties.push(tie));
+        for tie in ties {
+            tie.cap_mapq(&mut serial);
+        }
+        for tie in rerank_batch(&reads, &mut alignments, &cfg, 5) {
+            tie.cap_mapq(&mut alignments);
+        }
+
+        let placement_and_scores = |alignments: &[Vec<Alignment>]| {
+            alignments
+                .iter()
+                .map(|alns| {
+                    alns.iter()
+                        .map(|a| (a.ref_id, a.ref_start, a.score, a.mapq))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            placement_and_scores(&alignments),
+            placement_and_scores(&serial)
+        );
+    }
+}
+
+#[test]
 fn pair_is_concordant_respects_3sigma() {
     let mut cfg = PairedConfig::default();
     cfg.insert_mean = 500;
@@ -417,4 +470,26 @@ fn classify_pair_marks_out_of_5sigma_pair_improper_after_lock() {
     };
     let (proper_in, _, _) = classify_pair(&p1, &p2_in, &cfg);
     assert!(proper_in, "TLEN 900 = 4 σ from mean must stay proper");
+}
+
+#[test]
+fn discordant_first_candidate_does_not_hide_equal_joint_score() {
+    let cfg = PairedConfig {
+        mode: IngestMode::TwoFile,
+        ..Default::default()
+    };
+    let reads = [dummy_read("r", PairRole::R1), dummy_read("r", PairRole::R2)];
+    let mut alns = [
+        vec![
+            dummy_aln_score(1, 100, 250, false, 150),
+            dummy_aln_score(0, 100, 250, false, 120),
+        ],
+        vec![dummy_aln_score(0, 350, 500, true, 150)],
+    ];
+    for tie in rerank_batch(&reads, &mut alns, &cfg, 2) {
+        tie.cap_mapq(&mut alns);
+    }
+    assert_eq!(alns[0][0].ref_id, 1);
+    assert_eq!(alns[0][0].mapq, 0);
+    assert_eq!(alns[1][0].mapq, 60);
 }

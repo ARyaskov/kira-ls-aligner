@@ -525,84 +525,130 @@ pub(crate) fn rerank_with_ties(
     top_k: usize,
     mut on_tie: impl FnMut(PairTie),
 ) {
-    if !cfg.is_paired() || top_k == 0 || !pair_promote_enabled() {
+    let Some(params) = RerankConfig::new(cfg, top_k) else {
         return;
-    }
+    };
     debug_assert_eq!(reads.len(), alignments.len());
-
-    let top_k = pair_promote_topk().max(top_k);
-    let concordance_bonus = pair_bonus_concordant_cfg();
-
     let mut i = 0;
     while i + 1 < reads.len() {
-        let r1_idx = i;
-        let r2_idx = i + 1;
-        let r1 = &reads[r1_idx];
-        let r2 = &reads[r2_idx];
-        if r1.pair_role == PairRole::Unpaired || r2.pair_role == PairRole::Unpaired {
-            i += 1;
-            continue;
-        }
-        i += 2;
-
-        let r1_k = alignments[r1_idx].len().min(top_k);
-        let r2_k = alignments[r2_idx].len().min(top_k);
-        if r1_k == 0 || r2_k == 0 {
-            continue;
-        }
-
-        let r1_snap: Vec<MatePrimaryScored> = alignments[r1_idx][..r1_k]
+        if reads[i..i + 2]
             .iter()
-            .map(MatePrimaryScored::from_aln)
-            .collect();
-        let r2_snap: Vec<MatePrimaryScored> = alignments[r2_idx][..r2_k]
-            .iter()
-            .map(MatePrimaryScored::from_aln)
-            .collect();
-
-        let mut best = None::<(usize, usize, i64, i32)>;
-        let mut left_tied = false;
-        let mut right_tied = false;
-        for (ii, a1) in r1_snap.iter().enumerate() {
-            for (jj, a2) in r2_snap.iter().enumerate() {
-                let bonus = if pair_is_concordant(a1, a2, cfg) {
-                    concordance_bonus
-                } else {
-                    0
-                };
-                let joint = i64::from(a1.score) + i64::from(a2.score) + i64::from(bonus);
-                if let Some((old_i, old_j, old_joint, _)) = best {
-                    if joint < old_joint {
-                        continue;
-                    }
-                    if joint == old_joint {
-                        left_tied |= !a1.same_locus(&r1_snap[old_i]);
-                        right_tied |= !a2.same_locus(&r2_snap[old_j]);
-                        continue;
-                    }
-                }
-                best = Some((ii, jj, joint, bonus));
-                left_tied = false;
-                right_tied = false;
-            }
-        }
-
-        if let Some((ii, jj, _, bonus)) = best
-            && bonus > 0
+            .all(|r| r.pair_role != PairRole::Unpaired)
         {
-            if left_tied || right_tied {
-                on_tie(PairTie {
-                    first_read: r1_idx,
-                    left: r1_snap[ii],
-                    right: r2_snap[jj],
-                    left_tied,
-                    right_tied,
-                });
+            if let Some(tie) = rerank_pair(i, &mut alignments[i..i + 2], params) {
+                on_tie(tie);
             }
-            alignments[r1_idx].swap(0, ii);
-            alignments[r2_idx].swap(0, jj);
+            i += 2;
+        } else {
+            i += 1;
         }
     }
+}
+
+pub(crate) fn rerank_batch(
+    reads: &[ReadRecord],
+    alignments: &mut [Vec<Alignment>],
+    cfg: &PairedConfig,
+    top_k: usize,
+) -> Vec<PairTie> {
+    let Some(params) = RerankConfig::new(cfg, top_k) else {
+        return Vec::new();
+    };
+    debug_assert_eq!(reads.len(), alignments.len());
+    if reads.as_chunks::<2>().0.iter().all(|pair| {
+        pair[0].pair_role != PairRole::Unpaired && pair[1].pair_role != PairRole::Unpaired
+    }) {
+        return alignments
+            .par_chunks_exact_mut(2)
+            .enumerate()
+            .with_min_len(128)
+            .filter_map(|(i, pair)| rerank_pair(i * 2, pair, params))
+            .collect();
+    }
+
+    let mut ties = Vec::new();
+    rerank_with_ties(reads, alignments, cfg, top_k, |tie| ties.push(tie));
+    ties
+}
+
+#[derive(Clone, Copy)]
+struct RerankConfig {
+    top_k: usize,
+    insert_window: (u32, u32),
+    concordance_bonus: i32,
+}
+
+impl RerankConfig {
+    fn new(cfg: &PairedConfig, top_k: usize) -> Option<Self> {
+        if !cfg.is_paired() || top_k == 0 || !pair_promote_enabled() {
+            return None;
+        }
+        let concordance_bonus = pair_bonus_concordant_cfg();
+        (concordance_bonus > 0).then(|| Self {
+            top_k: pair_promote_topk().max(top_k),
+            insert_window: concordance_window(cfg),
+            concordance_bonus,
+        })
+    }
+}
+
+fn rerank_pair(
+    first_read: usize,
+    pair: &mut [Vec<Alignment>],
+    params: RerankConfig,
+) -> Option<PairTie> {
+    let [left, right] = pair else {
+        unreachable!();
+    };
+    let r1 = &left[..left.len().min(params.top_k)];
+    let r2 = &right[..right.len().min(params.top_k)];
+    if r1.is_empty() || r2.is_empty() || (r1.len() == 1 && r2.len() == 1) {
+        return None;
+    }
+
+    let mut best = None::<(usize, usize, i64, bool)>;
+    let mut left_tied = false;
+    let mut right_tied = false;
+    for (ii, a1) in r1.iter().enumerate() {
+        let a1 = MatePrimaryScored::from_aln(a1);
+        for (jj, a2) in r2.iter().enumerate() {
+            let a2 = MatePrimaryScored::from_aln(a2);
+            let concordant = pair_is_concordant_in_window(&a1, &a2, params.insert_window);
+            let bonus = if concordant {
+                params.concordance_bonus
+            } else {
+                0
+            };
+            let joint = i64::from(a1.score) + i64::from(a2.score) + i64::from(bonus);
+            if let Some((old_i, old_j, old_joint, _)) = best {
+                if joint < old_joint {
+                    continue;
+                }
+                if joint == old_joint {
+                    left_tied |= !a1.same_locus(&MatePrimaryScored::from_aln(&r1[old_i]));
+                    right_tied |= !a2.same_locus(&MatePrimaryScored::from_aln(&r2[old_j]));
+                    continue;
+                }
+            }
+            best = Some((ii, jj, joint, concordant));
+            left_tied = false;
+            right_tied = false;
+        }
+    }
+
+    let (ii, jj, _, concordant) = best?;
+    let tie = (left_tied || right_tied).then(|| PairTie {
+        first_read,
+        left: MatePrimaryScored::from_aln(&r1[ii]),
+        right: MatePrimaryScored::from_aln(&r2[jj]),
+        left_tied,
+        right_tied,
+    });
+    if concordant {
+        left.swap(0, ii);
+        right.swap(0, jj);
+    }
+    tie
 }
 
 /// Extra bonus when the (R1[i], R2[j]) cross-product is fully concordant.
@@ -672,6 +718,14 @@ impl MatePrimaryScored {
 
 /// Returns true if `(a1, a2)` is a concordant pair under `cfg`: same reference.
 fn pair_is_concordant(a1: &MatePrimaryScored, a2: &MatePrimaryScored, cfg: &PairedConfig) -> bool {
+    pair_is_concordant_in_window(a1, a2, concordance_window(cfg))
+}
+
+fn pair_is_concordant_in_window(
+    a1: &MatePrimaryScored,
+    a2: &MatePrimaryScored,
+    (lo, hi): (u32, u32),
+) -> bool {
     if a1.ref_id != a2.ref_id {
         return false;
     }
@@ -687,7 +741,6 @@ fn pair_is_concordant(a1: &MatePrimaryScored, a2: &MatePrimaryScored, cfg: &Pair
     let frag_lo = a1.ref_start.min(a2.ref_start);
     let frag_hi = a1.ref_end.max(a2.ref_end);
     let tlen = frag_hi.saturating_sub(frag_lo);
-    let (lo, hi) = concordance_window(cfg);
     tlen >= lo && tlen <= hi
 }
 
