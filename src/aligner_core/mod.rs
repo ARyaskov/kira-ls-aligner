@@ -775,7 +775,7 @@ impl Aligner {
         }
         let mut auto_profiles = self.cfg.auto_profiles.clone();
 
-        while let Some(reads) = stream.next_batch()? {
+        let score = move |reads: Vec<crate::types::ReadRecord>| {
             if let Some(profiles) = auto_profiles.as_mut() {
                 decide_auto_mode(profiles, &reads, &mut pipeline, alt_mask.clone());
             }
@@ -784,9 +784,16 @@ impl Aligner {
             if auto_profiles.as_ref().is_some_and(|p| p.decided.is_some()) {
                 adjust_auto_params(&mut pipeline.config, &stats.align, &stats.sketch);
             }
-            sink(scored)?;
+            Ok(scored)
+        };
+        if !prefetch_enabled() || reads_paths.iter().any(|path| !path.is_file()) {
+            let mut score = score;
+            while let Some(reads) = stream.next_batch()? {
+                sink(score(reads)?)?;
+            }
+            return Ok(());
         }
-        Ok(())
+        drive_ordered(move || stream.next_batch(), score, sink)
     }
 
     /// The SAM header this aligner would emit for `index`, byte-for-byte what the
@@ -948,6 +955,73 @@ fn init_progress_bar(total: u64) -> ProgressBar {
     pb.set_style(style);
     pb.enable_steady_tick(Duration::from_millis(200));
     pb
+}
+
+fn drive_ordered<I: Send, O: Send>(
+    mut read: impl FnMut() -> Result<Option<I>> + Send,
+    mut score: impl FnMut(I) -> Result<O> + Send,
+    mut sink: impl FnMut(O) -> Result<()>,
+) -> Result<()> {
+    // Each receiver lives with its consumer so early exits unblock both producers.
+    std::thread::scope(|scope| {
+        let (input, batches) = std::sync::mpsc::sync_channel(1);
+        let (output, results) = std::sync::mpsc::sync_channel(1);
+        let reader = scope.spawn(move || -> Result<()> {
+            while let Some(batch) = read()? {
+                if input.send(batch).is_err() {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        let worker = scope.spawn(move || -> Result<()> {
+            for batch in batches {
+                if output.send(score(batch)?).is_err() {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        let consumed = results.into_iter().try_for_each(&mut sink);
+        let computed = worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("alignment worker panicked"))?;
+        let parsed = reader
+            .join()
+            .map_err(|_| anyhow::anyhow!("input worker panicked"))?;
+        consumed.and(computed).and(parsed)
+    })
+}
+
+#[test]
+fn streaming_preserves_order_and_propagates_stage_errors() {
+    for failure in ["", "read", "score", "sink"] {
+        let mut items = 0..32;
+        let mut output = Vec::new();
+        let result = drive_ordered(
+            || {
+                let item = items.next();
+                anyhow::ensure!(failure != "read" || item != Some(5), "read");
+                Ok(item)
+            },
+            |x| {
+                anyhow::ensure!(failure != "score" || x != 5, "score");
+                Ok(x * 2)
+            },
+            |y| {
+                anyhow::ensure!(failure != "sink" || y != 10, "sink");
+                output.push(y);
+                Ok(())
+            },
+        );
+        if failure.is_empty() {
+            result.unwrap();
+            assert_eq!(output, (0..32).map(|x| x * 2).collect::<Vec<_>>());
+        } else {
+            assert_eq!(result.unwrap_err().to_string(), failure);
+            assert_eq!(output, [0, 2, 4, 6, 8]);
+        }
+    }
 }
 
 fn calibrate_insert(stream: &mut ReadStream, pipeline: &Pipeline, index: &Index) -> Result<()> {
