@@ -244,7 +244,7 @@ fn repeat_occ_cap(occ: u32) -> u8 {
     let enabled = *ENABLED.get_or_init(|| {
         // Enabled by default. `repeat_min_occ=0` means unknown/no usable seed
         // and imposes no cap.
-        std::env::var("KIRA_REPEAT_MAPQ")
+        crate::knobs::value("KIRA_REPEAT_MAPQ")
             .map(|v| v != "0" && !v.eq_ignore_ascii_case("off"))
             .unwrap_or(true)
     });
@@ -294,7 +294,7 @@ enum IdMapqMode {
 fn id_mapq_mode() -> IdMapqMode {
     use std::sync::OnceLock;
     static MODE: OnceLock<u8> = OnceLock::new();
-    let m = *MODE.get_or_init(|| match std::env::var("KIRA_ID_MAPQ") {
+    let m = *MODE.get_or_init(|| match crate::knobs::value("KIRA_ID_MAPQ") {
         Ok(v) if v == "0" || v.eq_ignore_ascii_case("off") => 0,
         Ok(v) if v.eq_ignore_ascii_case("ramp") || v.eq_ignore_ascii_case("graded") => 2,
         _ => 1,
@@ -351,7 +351,7 @@ fn rescue_mapq_cap() -> u8 {
     use std::sync::OnceLock;
     static CAP: OnceLock<u8> = OnceLock::new();
     *CAP.get_or_init(|| {
-        std::env::var("KIRA_RESCUE_MAPQ_CAP")
+        crate::knobs::value("KIRA_RESCUE_MAPQ_CAP")
             .ok()
             .and_then(|s| s.parse::<u8>().ok())
             .unwrap_or(30)
@@ -415,7 +415,7 @@ fn mapq_mult_gamma() -> f64 {
     use std::sync::OnceLock;
     static GAMMA: OnceLock<f64> = OnceLock::new();
     *GAMMA.get_or_init(|| {
-        std::env::var("KIRA_MAPQ_MULT")
+        crate::knobs::value("KIRA_MAPQ_MULT")
             .ok()
             .and_then(|s| s.parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v >= 0.0)
@@ -430,7 +430,7 @@ fn mapq_beta() -> f64 {
     use std::sync::OnceLock;
     static BETA: OnceLock<f64> = OnceLock::new();
     *BETA.get_or_init(|| {
-        std::env::var("KIRA_MAPQ_BETA")
+        crate::knobs::value("KIRA_MAPQ_BETA")
             .ok()
             .and_then(|s| s.parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v > 0.0)

@@ -239,7 +239,7 @@ impl Pipeline {
         });
         let seed_stats = seeds.stats.clone();
         stages[1] = t1.elapsed();
-        if std::env::var_os("KIRA_STATS").is_some() {
+        if crate::knobs::value_os("KIRA_STATS").is_some() {
             crate::kira_info!(
                 "[KIRA_SEED] adaptive_retries={} repeat_rescues={}",
                 seed_stats.adaptive_retries,
@@ -320,7 +320,7 @@ impl Pipeline {
             align.stats.exact_matches += ac_rescued;
         }
 
-        if std::env::var_os("KIRA_STATS").is_some() {
+        if crate::knobs::value_os("KIRA_STATS").is_some() {
             crate::kira_info!(
                 "[KIRA_AC] reads={} eligible={} resolved={} ambiguous={} fwd_hits={} rev_hits={} build={:.2}ms scan={:.2}ms rescued={}",
                 ac_stats.n_reads,
@@ -400,7 +400,7 @@ impl Pipeline {
         let paired_cfg_final = post.paired_cfg;
 
         stages[3] = t_stage4 + post_start.elapsed();
-        if std::env::var_os("KIRA_STATS").is_some() {
+        if crate::knobs::value_os("KIRA_STATS").is_some() {
             crate::kira_info!(
                 "[KIRA_STAGE3_BREAKDOWN] stage4_align={:.3}ms rescue_unmapped={:.3}ms pair_rerank={:.3}ms rescue_discordant={:.3}ms apply_pairing={:.3}ms total_s3={:.3}ms",
                 t_stage4.as_secs_f64() * 1000.0,

@@ -34,7 +34,7 @@ fn normalize_enabled() -> bool {
     use std::sync::OnceLock;
     static CELL: OnceLock<bool> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_LEFT_NORM")
+        crate::knobs::value("KIRA_LEFT_NORM")
             .map(|v| v != "0" && !v.eq_ignore_ascii_case("off"))
             .unwrap_or(true)
     })

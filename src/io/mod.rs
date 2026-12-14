@@ -505,7 +505,7 @@ fn detect_compression(path: &Path) -> Result<InputCompression> {
 fn bgzf_decode_threads() -> usize {
     static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        let requested = std::env::var("KIRA_BGZF_THREADS")
+        let requested = crate::knobs::value("KIRA_BGZF_THREADS")
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(0);

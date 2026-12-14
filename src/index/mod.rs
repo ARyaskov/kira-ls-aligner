@@ -498,7 +498,7 @@ impl MinimizerIndex {
         let run_bytes = (ram_budget_bytes / 8).max(16 * 1024 * 1024);
         let segment_bp = run_bytes
             / (std::mem::size_of::<crate::types::Minimizer>() + std::mem::size_of::<FlatMin>());
-        let temp_parent = std::env::var_os("KIRA_INDEX_TMPDIR")
+        let temp_parent = crate::knobs::value_os("KIRA_INDEX_TMPDIR")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         let temp = tempfile::Builder::new()
@@ -1725,7 +1725,7 @@ fn read_bytes_bounded<R: Read + Seek>(
 
 /// Half of the physical RAM, in bytes — the cap we let the chunked index builder spend on its.
 fn ram_half_budget_bytes() -> usize {
-    if let Ok(s) = std::env::var("KIRA_INDEX_RAM_MB")
+    if let Ok(s) = crate::knobs::value("KIRA_INDEX_RAM_MB")
         && let Ok(mb) = s.parse::<usize>()
     {
         return mb.saturating_mul(1024 * 1024);

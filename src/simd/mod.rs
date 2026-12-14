@@ -40,7 +40,7 @@ pub fn detect_cached() -> SimdMode {
 pub fn has_avx_vnni() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::env::var_os("KIRA_VNNI_DISABLE").is_some() {
+        if crate::knobs::value_os("KIRA_VNNI_DISABLE").is_some() {
             return false;
         }
         is_x86_feature_detected!("avxvnni")

@@ -39,7 +39,7 @@ fn parse_algo(s: &str) -> AlgoPreference {
 pub fn algo_preference() -> AlgoPreference {
     static CELL: OnceLock<AlgoPreference> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_ALGO")
+        crate::knobs::value("KIRA_ALGO")
             .map(|s| parse_algo(&s))
             .unwrap_or(AlgoPreference::Packed)
     })
@@ -83,7 +83,7 @@ macro_rules! env_knob_u32 {
         $vis fn $name() -> u32 {
             static CELL: OnceLock<u32> = OnceLock::new();
             *CELL.get_or_init(|| {
-                std::env::var($env)
+                crate::knobs::value($env)
                     .ok()
                     .and_then(|s| s.parse::<u32>().ok())
                     .unwrap_or($default)
@@ -116,7 +116,7 @@ pub fn wfa_max_read_len() -> usize {
 pub fn wfa_adaptive_drop() -> Option<i32> {
     static CELL: OnceLock<Option<i32>> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_WFA_ADAPTIVE")
+        crate::knobs::value("KIRA_WFA_ADAPTIVE")
             .ok()
             .and_then(|s| s.trim().parse::<i32>().ok())
             .filter(|&v| v > 0)
@@ -169,7 +169,7 @@ pub fn wfa_score_budget(read_len: usize, mismatch: i32, gap_open: i32, gap_exten
 pub fn fast_path_worth_attempting(chain_score: i32, read_len: usize) -> bool {
     static CELL: OnceLock<bool> = OnceLock::new();
     let gate_enabled = *CELL.get_or_init(|| {
-        std::env::var("KIRA_CHAIN_QUALITY_GATE")
+        crate::knobs::value("KIRA_CHAIN_QUALITY_GATE")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
             .map(|v| v != 0)

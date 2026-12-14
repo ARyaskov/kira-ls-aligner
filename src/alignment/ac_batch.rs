@@ -75,7 +75,7 @@ pub struct AcBatchStats {
 fn ac_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        let setting = std::env::var("KIRA_AC_DISABLE")
+        let setting = crate::knobs::value("KIRA_AC_DISABLE")
             .ok()
             .and_then(|value| value.trim().parse::<u32>().ok());
         match setting {

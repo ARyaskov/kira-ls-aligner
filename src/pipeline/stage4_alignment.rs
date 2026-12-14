@@ -304,7 +304,7 @@ fn accept_fast_result(res: &mut PerReadResult<'_, '_>, aln: Alignment, kind: Fas
 fn two_tier_enabled() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_TWOTIER")
+        crate::knobs::value("KIRA_TWOTIER")
             .map(|v| v != "0")
             .unwrap_or(true)
     })
@@ -315,7 +315,7 @@ fn two_tier_enabled() -> bool {
 fn twotier_mapq_enabled() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_TWOTIER_MAPQ")
+        crate::knobs::value("KIRA_TWOTIER_MAPQ")
             .map(|v| v == "1")
             .unwrap_or(false)
     })
@@ -325,7 +325,7 @@ fn twotier_mapq_enabled() -> bool {
 fn two_tier_k() -> usize {
     static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_TWOTIER_K")
+        crate::knobs::value("KIRA_TWOTIER_K")
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
             .filter(|&k| k >= 2)
@@ -472,7 +472,7 @@ fn two_tier_reorder(
 fn mate_guide_enabled() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_MATE_GUIDE")
+        crate::knobs::value("KIRA_MATE_GUIDE")
             .map(|v| v != "0")
             .unwrap_or(true)
     })
@@ -542,7 +542,7 @@ fn unique_mate_supported_chain(
 fn ambig_div() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_AMBIG_DIV")
+        crate::knobs::value("KIRA_AMBIG_DIV")
             .ok()
             .and_then(|s| s.parse::<i32>().ok())
             .filter(|&d| d >= 1)
@@ -601,7 +601,7 @@ fn process_read_prefilter<'read, 'index>(
     let short_topk_override = {
         static V: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
         *V.get_or_init(|| {
-            std::env::var("KIRA_SHORT_DPTOPK")
+            crate::knobs::value("KIRA_SHORT_DPTOPK")
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .filter(|&k| k >= 1)
@@ -1142,7 +1142,7 @@ pub fn run(input: ChainBatch, index: &Index, cfg: AlignmentStageConfig) -> Align
     stats.fallback_len_p50 = percentile_u16_sorted(&fallback_lens, 50) as usize;
     stats.fallback_len_p95 = percentile_u16_sorted(&fallback_lens, 95) as usize;
 
-    if std::env::var_os("KIRA_STATS").is_some() {
+    if crate::knobs::value_os("KIRA_STATS").is_some() {
         stats.percentiles = Some(Box::new(PercentileCounts {
             scores: count_sorted(&scores),
             spans: count_sorted(&lens),
@@ -1235,7 +1235,7 @@ pub fn run(input: ChainBatch, index: &Index, cfg: AlignmentStageConfig) -> Align
     let xs_min_ratio_pct: i64 = {
         static V: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
         *V.get_or_init(|| {
-            std::env::var("KIRA_XS_MINRATIO")
+            crate::knobs::value("KIRA_XS_MINRATIO")
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0)
@@ -1326,8 +1326,8 @@ fn gpu_dispatch_spectral(
     let Some(results) = dispatcher::dispatch(cuda_jobs) else {
         return vec![false; simd_jobs.len()];
     };
-    let diag_limit = if std::env::var_os("KIRA_GPU_DIAG").is_some() {
-        std::env::var("KIRA_GPU_DIAG_N")
+    let diag_limit = if crate::knobs::value_os("KIRA_GPU_DIAG").is_some() {
+        crate::knobs::value("KIRA_GPU_DIAG_N")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(5)

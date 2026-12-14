@@ -387,12 +387,12 @@ impl Aligner {
         R: AsRef<Path>,
     {
         validate_index_compatibility(&index, &self.cfg.pipeline)?;
-        let hot_n: usize = std::env::var("KIRA_HOT_CACHE_N")
+        let hot_n: usize = crate::knobs::value("KIRA_HOT_CACHE_N")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(50_000);
         if hot_n > 0 {
-            let max_occs: usize = std::env::var("KIRA_HOT_CACHE_MAX_OCCS")
+            let max_occs: usize = crate::knobs::value("KIRA_HOT_CACHE_MAX_OCCS")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(8_000_000);
@@ -403,7 +403,7 @@ impl Aligner {
                 .build_hot_cache(mmap_bytes, hot_n / 4, max_occs / 4);
         }
 
-        let stats_enabled = std::env::var_os("KIRA_STATS").is_some();
+        let stats_enabled = crate::knobs::value_os("KIRA_STATS").is_some();
         let mut stage0_total = Duration::ZERO;
         let mut pipeline_totals = [Duration::ZERO; 6];
         let mut total_batches: u64 = 0;
@@ -710,7 +710,7 @@ impl Aligner {
     }
 
     /// Run the alignment pipeline in-process, handing each batch's scored records
-    /// to `sink` as they are produced. Peak memory is one batch, not one run.
+    /// to `sink` as they are produced. The prefetch queues each hold at most one batch.
     ///
     /// Preferred over [`Self::align_to_sam_bytes`] for in-process consumers, which
     /// would otherwise parse the SAM text straight back into records.
@@ -723,6 +723,20 @@ impl Aligner {
         reads_paths: &[std::path::PathBuf],
         sink: F,
     ) -> Result<()>
+    where
+        F: FnMut(crate::pipeline::stage5_scoring::ScoredBatch) -> Result<()>,
+    {
+        self.align_streaming_with_model(index, reads_paths, sink)
+            .map(|_| ())
+    }
+
+    /// Return the insert model used by a fixed-preset streaming run.
+    pub fn align_streaming_with_model<F>(
+        &self,
+        index: Index,
+        reads_paths: &[std::path::PathBuf],
+        sink: F,
+    ) -> Result<crate::pipeline::pairing::PairedConfig>
     where
         F: FnMut(crate::pipeline::stage5_scoring::ScoredBatch) -> Result<()>,
     {
@@ -742,7 +756,7 @@ impl Aligner {
         index: Index,
         reads_paths: &[std::path::PathBuf],
         mut sink: F,
-    ) -> Result<()>
+    ) -> Result<crate::pipeline::pairing::PairedConfig>
     where
         F: FnMut(crate::pipeline::stage5_scoring::ScoredBatch) -> Result<()>,
     {
@@ -775,6 +789,7 @@ impl Aligner {
         }
         let mut auto_profiles = self.cfg.auto_profiles.clone();
 
+        let estimator = Arc::clone(&pipeline.insert_estimator);
         let score = move |reads: Vec<crate::types::ReadRecord>| {
             if let Some(profiles) = auto_profiles.as_mut() {
                 decide_auto_mode(profiles, &reads, &mut pipeline, alt_mask.clone());
@@ -791,9 +806,13 @@ impl Aligner {
             while let Some(reads) = stream.next_batch()? {
                 sink(score(reads)?)?;
             }
-            return Ok(());
+        } else {
+            drive_ordered(move || stream.next_batch(), score, sink)?;
         }
-        drive_ordered(move || stream.next_batch(), score, sink)
+        Ok(estimator
+            .read()
+            .map_err(|_| anyhow::anyhow!("insert estimator lock poisoned"))?
+            .current())
     }
 
     /// The SAM header this aligner would emit for `index`, byte-for-byte what the
@@ -816,14 +835,14 @@ impl Aligner {
 
     /// Build the hot-bucket cache for both sub-indices from the environment.
     fn install_hot_cache(&self, index: &mut Index) {
-        let hot_n: usize = std::env::var("KIRA_HOT_CACHE_N")
+        let hot_n: usize = crate::knobs::value("KIRA_HOT_CACHE_N")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(50_000);
         if hot_n == 0 {
             return;
         }
-        let max_occs: usize = std::env::var("KIRA_HOT_CACHE_MAX_OCCS")
+        let max_occs: usize = crate::knobs::value("KIRA_HOT_CACHE_MAX_OCCS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(8_000_000);
@@ -868,12 +887,12 @@ impl Aligner {
         reads_paths: &[std::path::PathBuf],
     ) -> Result<Vec<u8>> {
         validate_index_compatibility(&index, &self.cfg.pipeline)?;
-        let hot_n: usize = std::env::var("KIRA_HOT_CACHE_N")
+        let hot_n: usize = crate::knobs::value("KIRA_HOT_CACHE_N")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(50_000);
         if hot_n > 0 {
-            let max_occs: usize = std::env::var("KIRA_HOT_CACHE_MAX_OCCS")
+            let max_occs: usize = crate::knobs::value("KIRA_HOT_CACHE_MAX_OCCS")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(8_000_000);
@@ -1075,7 +1094,7 @@ fn prefetch_enabled() -> bool {
     use std::sync::OnceLock;
     static CELL: OnceLock<bool> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_PREFETCH")
+        crate::knobs::value("KIRA_PREFETCH")
             .ok()
             .map(|v| v != "0" && !v.eq_ignore_ascii_case("off"))
             .unwrap_or(true)

@@ -319,7 +319,7 @@ static UNGAP_TAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 #[inline]
 fn tail_ext_enabled() -> bool {
     *UNGAP_TAIL.get_or_init(|| {
-        std::env::var("KIRA_UNGAP_TAIL")
+        crate::knobs::value("KIRA_UNGAP_TAIL")
             .map(|v| v != "0")
             .unwrap_or(true)
     })
@@ -331,7 +331,7 @@ fn tail_ext_enabled() -> bool {
 fn ungap_min_id() -> Option<u16> {
     static V: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_UNGAP_MINID")
+        crate::knobs::value("KIRA_UNGAP_MINID")
             .ok()
             .and_then(|s| s.parse().ok())
     })
@@ -349,7 +349,7 @@ fn ungap_min_id() -> Option<u16> {
 fn ungap_gap_check_enabled() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_UNGAP_GAP_CHECK")
+        crate::knobs::value("KIRA_UNGAP_GAP_CHECK")
             .map(|v| v == "1")
             .unwrap_or(false)
     })

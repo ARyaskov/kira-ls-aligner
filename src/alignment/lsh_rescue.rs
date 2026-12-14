@@ -71,7 +71,7 @@ pub fn global_rescue() -> Option<Arc<LshRescue>> {
 pub fn lsh_enabled() -> bool {
     static CELL: OnceLock<bool> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_LSH_ENABLE")
+        crate::knobs::value("KIRA_LSH_ENABLE")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
             .map(|v| v != 0)

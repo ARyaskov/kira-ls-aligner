@@ -9,7 +9,7 @@ fn chain_scan_mult() -> usize {
     use std::sync::OnceLock;
     static MULT: OnceLock<usize> = OnceLock::new();
     *MULT.get_or_init(|| {
-        std::env::var("KIRA_CHAIN_SCAN_MULT")
+        crate::knobs::value("KIRA_CHAIN_SCAN_MULT")
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
             .filter(|&v| v >= 1)

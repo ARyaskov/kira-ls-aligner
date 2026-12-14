@@ -11,7 +11,7 @@ pub(super) enum Backend {
 
 impl Backend {
     pub(super) fn selected() -> Self {
-        match std::env::var("KIRA_INDEX_USE_MPH")
+        match crate::knobs::value("KIRA_INDEX_USE_MPH")
             .as_deref()
             .map(str::trim)
         {

@@ -918,7 +918,7 @@ pub struct SwPublicResult {
 fn rescue_no_fast() -> bool {
     use std::sync::OnceLock;
     static CELL: OnceLock<bool> = OnceLock::new();
-    *CELL.get_or_init(|| std::env::var_os("KIRA_RESCUE_NO_FAST").is_some())
+    *CELL.get_or_init(|| crate::knobs::value_os("KIRA_RESCUE_NO_FAST").is_some())
 }
 
 /// Align a read against a *wide* reference window — no chain anchor required.
@@ -1009,7 +1009,7 @@ fn rescue_wide_fallback() -> bool {
     use std::sync::OnceLock;
     static CELL: OnceLock<bool> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_RESCUE_WIDE")
+        crate::knobs::value("KIRA_RESCUE_WIDE")
             .map(|v| v == "1")
             .unwrap_or(false)
     })
@@ -1261,7 +1261,7 @@ fn adaptive_band_enabled() -> bool {
     use std::sync::OnceLock;
     static CELL: OnceLock<bool> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_ADAPTIVE_BAND")
+        crate::knobs::value("KIRA_ADAPTIVE_BAND")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
             .map(|v| v != 0)
@@ -1278,7 +1278,7 @@ fn dp_xdrop_override() -> Option<i32> {
     use std::sync::OnceLock;
     static CELL: OnceLock<Option<i32>> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_DP_XDROP")
+        crate::knobs::value("KIRA_DP_XDROP")
             .ok()
             .and_then(|v| v.trim().parse::<i32>().ok())
             .filter(|&v| v >= 0)
@@ -1294,7 +1294,7 @@ fn cert_strict() -> bool {
     use std::sync::OnceLock;
     static CELL: OnceLock<bool> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_CERT_STRICT")
+        crate::knobs::value("KIRA_CERT_STRICT")
             .ok()
             .map(|v| v != "0" && !v.eq_ignore_ascii_case("off"))
             .unwrap_or(false)
@@ -1313,7 +1313,7 @@ fn adaptive_max_drift() -> i32 {
     use std::sync::OnceLock;
     static CELL: OnceLock<i32> = OnceLock::new();
     *CELL.get_or_init(|| {
-        std::env::var("KIRA_ADAPTIVE_MAX_DRIFT")
+        crate::knobs::value("KIRA_ADAPTIVE_MAX_DRIFT")
             .ok()
             .and_then(|v| v.parse::<i32>().ok())
             .filter(|&v| v >= 0)

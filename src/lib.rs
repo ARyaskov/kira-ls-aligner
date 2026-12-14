@@ -28,3 +28,5 @@ pub mod types;
 
 #[cfg(feature = "cuda")]
 pub mod cuda;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

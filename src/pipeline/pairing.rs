@@ -659,7 +659,7 @@ const PAIR_BONUS_CONCORDANT: i32 = 30;
 fn pair_promote_enabled() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_PAIR_PROMOTE")
+        crate::knobs::value("KIRA_PAIR_PROMOTE")
             .map(|s| s != "0" && !s.eq_ignore_ascii_case("false") && !s.eq_ignore_ascii_case("off"))
             .unwrap_or(true)
     })
@@ -669,7 +669,7 @@ fn pair_promote_enabled() -> bool {
 fn pair_promote_topk() -> usize {
     static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_SHORT_DPTOPK")
+        crate::knobs::value("KIRA_SHORT_DPTOPK")
             .ok()
             .and_then(|s| s.parse().ok())
             .filter(|&k: &usize| k >= 1)
@@ -681,7 +681,7 @@ fn pair_promote_topk() -> usize {
 fn pair_bonus_concordant_cfg() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_PAIR_BONUS")
+        crate::knobs::value("KIRA_PAIR_BONUS")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(PAIR_BONUS_CONCORDANT)

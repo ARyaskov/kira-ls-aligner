@@ -8,8 +8,53 @@
 //! a knob read somewhere but missing here, or listed here but read nowhere,
 //! fails the build's tests.
 //!
-//! Knobs are read once through a `OnceLock` at the site that uses them; the
-//! registry does not parse values, it only names them.
+//! Configuration is captured once before the first worker starts.
+//! The command line may override registered values before that snapshot.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::sync::OnceLock;
+
+type Settings = BTreeMap<String, OsString>;
+static SETTINGS: OnceLock<Settings> = OnceLock::new();
+
+fn from_environment() -> Settings {
+    KNOBS
+        .iter()
+        .filter_map(|k| std::env::var_os(k.name).map(|v| (k.name.to_owned(), v)))
+        .collect()
+}
+
+pub(crate) fn configure(overrides: Vec<(String, String)>) -> anyhow::Result<()> {
+    let mut resolved = from_environment();
+    for (key, value) in overrides {
+        anyhow::ensure!(
+            !value.contains(['\n', '\r', '\t', '\0']),
+            "invalid value for {key}"
+        );
+        resolved.insert(key, value.into());
+    }
+    anyhow::ensure!(
+        SETTINGS.get_or_init(|| resolved.clone()) == &resolved,
+        "aligner settings already fixed for this process"
+    );
+    Ok(())
+}
+
+pub fn overrides() -> &'static BTreeMap<String, OsString> {
+    SETTINGS.get_or_init(from_environment)
+}
+
+pub fn value_os(name: &str) -> Option<OsString> {
+    overrides().get(name).cloned()
+}
+
+pub fn value(name: &str) -> Result<String, std::env::VarError> {
+    value_os(name)
+        .ok_or(std::env::VarError::NotPresent)?
+        .into_string()
+        .map_err(std::env::VarError::NotUnicode)
+}
 
 /// One tuning knob.
 #[derive(Clone, Copy, Debug)]

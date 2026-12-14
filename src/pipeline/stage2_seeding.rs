@@ -903,7 +903,7 @@ fn compact_proto_anchors(
 fn anchor_cap_k() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        std::env::var("KIRA_ANCHOR_CAP_K")
+        crate::knobs::value("KIRA_ANCHOR_CAP_K")
             .map(|v| v != "0")
             .unwrap_or(true)
     })

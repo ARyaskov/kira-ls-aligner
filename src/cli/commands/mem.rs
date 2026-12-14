@@ -21,7 +21,7 @@ use crate::cli::MemArgs;
 
 /// Read an i32 tuning knob from the environment, falling back to `default`.
 fn env_i32(name: &str, default: i32) -> i32 {
-    std::env::var(name)
+    crate::knobs::value(name)
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(default)
@@ -29,7 +29,7 @@ fn env_i32(name: &str, default: i32) -> i32 {
 
 /// Read an f32 tuning knob from the environment, falling back to `default`.
 fn env_f32(name: &str, default: f32) -> f32 {
-    std::env::var(name)
+    crate::knobs::value(name)
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(default)
@@ -73,7 +73,7 @@ fn apply_insert_args(
 }
 
 fn env_usize(name: &str, default: usize) -> usize {
-    std::env::var(name)
+    crate::knobs::value(name)
         .ok()
         .and_then(|s| s.parse().ok())
         .filter(|&value| value > 0)
@@ -247,9 +247,6 @@ pub fn build_short_pe_aligner(
 
 pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
     crate::log::set_verbosity(args.verbosity);
-    // Tuning-knob overrides go into the environment before anything reads a
-    // knob: every `KIRA_*` is a lazily initialised `OnceLock`, and nothing has
-    // touched one yet at this point.
     apply_knob_overrides(args.config.as_deref(), &args.set)?;
     let unknown = crate::knobs::unknown_in_env();
     if !unknown.is_empty() {
@@ -615,13 +612,10 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
         // Provenance the `@PG CL` cannot carry: the tuning knobs in force and
         // the effective pipeline parameters. With these a BAM header alone
         // reproduces the run.
-        let knobs: Vec<String> = {
-            let mut v: Vec<(String, String)> = std::env::vars()
-                .filter(|(k, _)| k.starts_with("KIRA_"))
-                .collect();
-            v.sort();
-            v.into_iter().map(|(k, val)| format!("{k}={val}")).collect()
-        };
+        let knobs: Vec<String> = crate::knobs::overrides()
+            .iter()
+            .map(|(k, v)| format!("{k}={}", v.to_string_lossy().escape_default()))
+            .collect();
         if !knobs.is_empty() {
             header
                 .co_lines
@@ -771,7 +765,7 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
     )
 }
 
-/// Apply `--config FILE` then `--set KEY=VALUE` to the process environment.
+/// Apply `--config FILE` then `--set KEY=VALUE` to the immutable configuration.
 ///
 /// Only `KIRA_*` names are accepted: the file is a knob file, not a general
 /// environment, and a typo should fail loudly rather than set a dead variable.
@@ -802,9 +796,9 @@ fn apply_knob_overrides(config: Option<&std::path::Path>, sets: &[String]) -> Re
             .ok_or_else(|| anyhow::anyhow!("--set expects KIRA_KNOB=value, got {s:?}"))?;
         pairs.push((k.trim().to_string(), v.trim().to_string()));
     }
-    for (k, v) in pairs {
-        if !crate::knobs::is_known(&k) {
-            let hint = match crate::knobs::suggest(&k) {
+    for (k, _) in &pairs {
+        if !crate::knobs::is_known(k) {
+            let hint = match crate::knobs::suggest(k) {
                 Some(s) => format!("; did you mean {s}?"),
                 None => String::new(),
             };
@@ -812,12 +806,8 @@ fn apply_knob_overrides(config: Option<&std::path::Path>, sets: &[String]) -> Re
                 "unknown tuning knob {k:?}{hint} (`kira_ls_aligner knobs` lists them)"
             ));
         }
-        // SAFETY: called from `cmd_mem` before any worker thread exists —
-        // argument parsing is the only thing that has run — so no other
-        // thread can be reading the environment concurrently.
-        unsafe { std::env::set_var(&k, &v) };
     }
-    Ok(())
+    crate::knobs::configure(pairs)
 }
 
 /// `REF.alt` (bwa-mem convention, shipped with the GRCh38 full analysis set):
@@ -936,7 +926,7 @@ pub(crate) fn resolve_accept_enable(explicit: Option<bool>, fast_output: bool) -
 /// only has to separate "mate is around here" from "mate is elsewhere in the
 /// genome".
 pub(crate) fn mate_seed_window(paired: &PairedConfig) -> Option<u32> {
-    let enabled = std::env::var("KIRA_MATE_SEED")
+    let enabled = crate::knobs::value("KIRA_MATE_SEED")
         .map(|v| v != "0")
         .unwrap_or(true);
     if !enabled || !paired.is_paired() {
