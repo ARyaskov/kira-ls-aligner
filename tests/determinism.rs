@@ -1,14 +1,11 @@
 //! Output determinism of the `kira_ls_aligner` binary.
 //!
 //! The same input must give the same SAM regardless of how the work is
-//! split: across thread counts the body is byte-identical; across batch
-//! sizes (`-K`) the primary placements are identical (the insert-size
-//! estimator and auto-mode parameters lock on the first batch, so tags and
-//! MAPQ may legitimately differ — see the note in `across_batch_sizes`).
+//! split across threads and batch sizes, including MAPQ and mate flags.
 
 mod common;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use common::*;
 
@@ -104,7 +101,13 @@ fn placements(text: &str) -> BTreeSet<(String, Role, bool, String, u64)> {
 
 #[test]
 fn across_batch_sizes() {
-    let ds = build_dataset("det_batch", &params());
+    let ds = build_dataset(
+        "det_batch",
+        &SimParams {
+            n_pairs: 4500,
+            ..params()
+        },
+    );
 
     let small = run_mem(
         &ds.reference,
@@ -139,16 +142,5 @@ fn across_batch_sizes() {
         "primary placements differ across -K:\n  only with -K 100000: {only_small:?}\n  only with default -K: {only_default:?}"
     );
 
-    // Known limitation: the insert-size estimator and auto-mode parameters
-    // lock on the first batch, so per-record details (MAPQ, proper-pair bit,
-    // XS/XA) may differ once the input spans several batches. Report, do not
-    // fail.
-    let lines_small: HashSet<&str> = sam_body(&small).into_iter().collect();
-    let lines_default: HashSet<&str> = sam_body(&default).into_iter().collect();
-    let differing = lines_small.symmetric_difference(&lines_default).count();
-    eprintln!(
-        "[determinism] -K 100000 vs default -K: {differing} body line(s) differ out of {} / {}",
-        lines_small.len(),
-        lines_default.len()
-    );
+    assert_bodies_identical(&small, &default, "batch sizes");
 }

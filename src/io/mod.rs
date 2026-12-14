@@ -89,6 +89,8 @@ pub struct ReadStream {
     mode: IngestMode,
     /// Counter for assigning stable `pair_id`s when in a paired mode.
     pair_counter: u64,
+    pilot: std::collections::VecDeque<ReadRecord>,
+    max_batch_reads: usize,
     /// Keep the FASTQ comment on each read (`-C`).
     keep_comment: bool,
 }
@@ -164,6 +166,8 @@ impl ReadStream {
             completed_bytes: 0,
             mode,
             pair_counter: 0,
+            pilot: Default::default(),
+            max_batch_reads: usize::MAX,
             keep_comment,
         })
     }
@@ -172,7 +176,34 @@ impl ReadStream {
         self.mode
     }
 
+    pub(crate) fn sample_pairs(&mut self) -> Result<&[ReadRecord]> {
+        use crate::pipeline::insert_estimate::{MIN_SAMPLES, PILOT_BASES};
+        debug_assert!(self.mode != IngestMode::Unpaired);
+        let mut previous = std::mem::take(&mut self.pilot);
+        let offset = previous.len();
+        let original = std::mem::replace(&mut self.batch_bases, PILOT_BASES);
+        self.max_batch_reads = 2 * MIN_SAMPLES;
+        let sample = self.next_batch();
+        self.max_batch_reads = usize::MAX;
+        self.batch_bases = original;
+        previous.extend(sample?.unwrap_or_default());
+        self.pilot = previous;
+        Ok(&self.pilot.make_contiguous()[offset..])
+    }
+
     pub fn next_batch(&mut self) -> Result<Option<Vec<ReadRecord>>> {
+        if !self.pilot.is_empty() {
+            let mut bases = 0;
+            let mut count = 0;
+            for read in &self.pilot {
+                bases += read.seq.len();
+                count += 1;
+                if count % 2 == 0 && bases >= self.batch_bases {
+                    break;
+                }
+            }
+            return Ok(Some(self.pilot.drain(..count).collect()));
+        }
         match self.mode {
             IngestMode::Unpaired => self.next_batch_unpaired(),
             IngestMode::TwoFile => self.next_batch_two_file(),
@@ -194,7 +225,7 @@ impl ReadStream {
                 let consumed = self.readers[idx].consumed();
                 self.progress.read_bytes = self.completed_bytes.saturating_add(consumed);
 
-                if bases >= self.batch_bases {
+                if bases >= self.batch_bases || reads.len() >= self.max_batch_reads {
                     break;
                 }
             } else {
@@ -241,7 +272,7 @@ impl ReadStream {
                     let consumed2 = self.readers[1].consumed();
                     self.progress.read_bytes = consumed1.saturating_add(consumed2);
 
-                    if bases >= self.batch_bases {
+                    if bases >= self.batch_bases || reads.len() >= self.max_batch_reads {
                         break;
                     }
                 }
@@ -278,7 +309,7 @@ impl ReadStream {
 
                     self.progress.read_bytes = self.readers[0].consumed();
 
-                    if bases >= self.batch_bases {
+                    if bases >= self.batch_bases || reads.len() >= self.max_batch_reads {
                         break;
                     }
                 }

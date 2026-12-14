@@ -9,6 +9,8 @@ use crate::types::Alignment;
 /// in a refined insert estimate. Large enough to span several batches so a
 /// length- or position-sorted FASTQ does not decide the estimate on its own.
 pub const MIN_SAMPLES: usize = 4096;
+pub const PILOT_BASES: usize = 2_000_000;
+pub const PILOT_CHUNKS: usize = 2;
 
 /// Multiplier from σ → proper-pair window half-width (bwa-mem uses 4σ).
 const WINDOW_SIGMA: f64 = 4.0;
@@ -60,6 +62,11 @@ impl InsertEstimator {
     /// `true` once the estimator has finalized a refined estimate from observed data.
     pub fn is_locked(&self) -> bool {
         self.locked.is_some()
+    }
+
+    pub fn freeze(&mut self) -> PairedConfig {
+        self.samples = Vec::new();
+        *self.locked.get_or_insert(self.prior)
     }
 
     /// Push the absolute TLEN of one proper pair into the sample buffer.

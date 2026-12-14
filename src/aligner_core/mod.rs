@@ -441,7 +441,7 @@ impl Aligner {
             pool.total_threads(),
         );
 
-        let stream = ReadStream::new_multi_with_opts(
+        let mut stream = ReadStream::new_multi_with_opts(
             reads_paths,
             self.cfg.batch_bases,
             self.cfg.pipeline.paired.mode,
@@ -452,6 +452,9 @@ impl Aligner {
         pipeline.calibration = self.calibration();
         let alt_mask = self.alt_mask_for(&index);
         pipeline.config.set_alt_mask(alt_mask.clone());
+        if self.cfg.auto_profiles.is_none() {
+            calibrate_insert(&mut stream, &pipeline, &index)?;
+        }
         if stats_enabled {
             crate::kira_info!(
                 "[KIRA_CONFIG] {}",
@@ -743,6 +746,9 @@ impl Aligner {
         pipeline.calibration = self.calibration();
         let alt_mask = self.alt_mask_for(&index);
         pipeline.config.set_alt_mask(alt_mask.clone());
+        if self.cfg.auto_profiles.is_none() {
+            calibrate_insert(&mut stream, &pipeline, &index)?;
+        }
         let mut auto_profiles = self.cfg.auto_profiles.clone();
 
         while let Some(reads) = stream.next_batch()? {
@@ -874,6 +880,9 @@ impl Aligner {
         pipeline.calibration = self.calibration();
         let alt_mask = self.alt_mask_for(&index);
         pipeline.config.set_alt_mask(alt_mask.clone());
+        if self.cfg.auto_profiles.is_none() {
+            calibrate_insert(&mut stream, &pipeline, &index)?;
+        }
         let mut auto_profiles = self.cfg.auto_profiles.clone();
 
         while let Some(reads) = stream.next_batch()? {
@@ -913,6 +922,49 @@ fn init_progress_bar(total: u64) -> ProgressBar {
     pb.set_style(style);
     pb.enable_steady_tick(Duration::from_millis(200));
     pb
+}
+
+fn calibrate_insert(stream: &mut ReadStream, pipeline: &Pipeline, index: &Index) -> Result<()> {
+    let paired = pipeline.config.paired;
+    if !paired.is_paired() || paired.estimator_locked || pipeline.config.skip_pairing {
+        return Ok(());
+    }
+    use crate::pipeline::insert_estimate::{MIN_SAMPLES, PILOT_BASES, PILOT_CHUNKS};
+    let mut pairs = 0;
+    for _ in 0..PILOT_CHUNKS {
+        let sample = stream.sample_pairs()?;
+        pairs += sample.len() / 2;
+        if pairs < MIN_SAMPLES && sample.iter().map(|r| r.seq.len()).sum::<usize>() < PILOT_BASES {
+            break;
+        }
+        if sample.is_empty() {
+            break;
+        }
+        pipeline.process_batch_scored(stage0_input::run(sample.to_vec()), index)?;
+        if pipeline
+            .insert_estimator
+            .read()
+            .map_err(|_| anyhow::anyhow!("insert estimator lock poisoned"))?
+            .is_locked()
+        {
+            break;
+        }
+    }
+    let model = pipeline
+        .insert_estimator
+        .write()
+        .map_err(|_| anyhow::anyhow!("insert estimator lock poisoned"))?
+        .freeze();
+    crate::kira_info!(
+        "[KIRA_INSERT] pilot_pairs={} fitted={} min={} max={} mean={} sd={}",
+        pairs,
+        model.estimator_locked,
+        model.insert_min,
+        model.insert_max,
+        model.insert_mean,
+        model.insert_sd
+    );
+    Ok(())
 }
 
 /// Whether to prefetch input batches on a producer thread (`KIRA_PREFETCH`).
