@@ -798,9 +798,11 @@ impl Aligner {
             .unwrap_or(8_000_000);
         let mmap_bytes = index.mmap.as_deref().map(|m| &m[..]);
         index.short.build_hot_cache(mmap_bytes, hot_n, max_occs);
-        index
-            .long
-            .build_hot_cache(mmap_bytes, hot_n / 4, max_occs / 4);
+        if index.has_long_table() {
+            index
+                .long
+                .build_hot_cache(mmap_bytes, hot_n / 4, max_occs / 4);
+        }
     }
 
     /// Run the full alignment pipeline in-process and return the complete SAM

@@ -1020,6 +1020,15 @@ pub struct IndexConfig {
     pub build_long: bool,
 }
 
+impl IndexConfig {
+    pub fn short_reads() -> Self {
+        Self {
+            build_long: false,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for IndexConfig {
     fn default() -> Self {
         Self {
@@ -1037,6 +1046,10 @@ impl Default for IndexConfig {
 impl Index {
     pub(crate) fn has_minimizers(&self) -> bool {
         self.short.data.hash_lookup.is_some() || self.long.data.hash_lookup.is_some()
+    }
+
+    pub fn has_long_table(&self) -> bool {
+        self.long.data.hash_lookup.is_some()
     }
 
     pub(crate) fn minimizer_table(&self, long: bool) -> &MinimizerIndex {
