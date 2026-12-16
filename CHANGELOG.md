@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-16
+
+### Added
+
+- Evaluate alignments against independent segment and pairing truth in TSV format. Fit optional empirical MAPQ profiles with `eval --write-mapq-calibration` and apply them with `mem --mapq-calibration`.
+- Expose the fitted insert-size model and support short-read indexes without a long-read cache.
+
+### Changed
+
+- Score pairing bonuses separately from individual alignment scores. A tied joint score at a distinct placement caps the affected end at MAPQ 0. Remove `KIRA_PAIR_BONUS_ALL`.
+- Calibrate the insert-size model before replaying pilot reads. Overlap stream parsing, alignment, and consumption while preserving batch order.
+- Freeze registered settings for each process and distinguish aligner and downstream program versions in SAM headers.
+
+### Fixed
+
+- Validate explicit and automatically loaded indexes against the input reference. Reject mismatched contig names, lengths, or sequences.
+- Scale mate-rescue thresholds to read length and keep competitive loci for joint pairing.
+
+## Earlier changes
+
 ### Changed
 
 - Use `kira_kv_engine` 0.9.0 with its numeric batch lookup and validation improvements.
