@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-17
+
+### Changed
+
+- Update the Rust dependency stack, including kira-fastq 0.5.0, kira-bam 0.6.2, and noodles-sam 0.96.0.
+- Use the same SAM record types as kira-bam 0.6.2 for fused BAM output.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added
