@@ -29,6 +29,14 @@ pub(crate) fn visit_reference(
     path: impl AsRef<Path>,
     mut visit: impl FnMut(RefSeq) -> Result<()>,
 ) -> Result<()> {
+    let path = path.as_ref();
+    #[cfg(feature = "kref")]
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("kref"))
+    {
+        return visit_kref(path, visit);
+    }
     let mut reader = open_fastx_reader(path)?.reader;
     let mut names = HashSet::new();
     while let Some(record) = reader.next() {
@@ -52,6 +60,42 @@ pub(crate) fn visit_reference(
         visit(RefSeq {
             name: name.to_owned(),
             bases: RefBases::Owned(seq),
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "kref")]
+fn visit_kref(path: &Path, mut visit: impl FnMut(RefSeq) -> Result<()>) -> Result<()> {
+    use kira_reference::interop::{SequencePolicy, SequenceProvider};
+    use kira_reference::{Interval, ReferenceDb};
+
+    let db = ReferenceDb::open_subset(path, 1 << 30, kira_reference::ReferenceScope::Sequence)
+        .context("open KREF reference")?;
+    let manifest = db
+        .identity()
+        .context("read ordered KREF sequence dictionary")?;
+    let sequences = manifest["sequences"]
+        .as_array()
+        .context("KREF has no sequence dictionary")?;
+    anyhow::ensure!(!sequences.is_empty(), "KREF has no reference sequences");
+    let provider = SequenceProvider::new(&db, SequencePolicy::AlignerDna)?;
+    let mut names = HashSet::new();
+    for item in sequences {
+        let name = item["name"]
+            .as_str()
+            .context("invalid KREF sequence name")?;
+        check_contig_name(name, &mut names)?;
+        let length = provider.length(name)?;
+        anyhow::ensure!(
+            item["length"].as_u64() == Some(length),
+            "invalid KREF sequence length for {name}",
+        );
+        let mut sequence = Vec::new();
+        provider.read_span(name, Interval::new(0, length)?, &mut sequence)?;
+        visit(RefSeq {
+            name: name.to_owned(),
+            bases: RefBases::Owned(sequence),
         })?;
     }
     Ok(())
