@@ -22,7 +22,6 @@ categories = [
 ]
 
 [dependencies]
-kira-reference = { version = "0.1.0", path = "../kira-reference", optional = true }
 aho-corasick = "1.1.5"
 anyhow = "1.0.105"
 
@@ -81,7 +80,6 @@ windows-sys = { version = "0.101.0", features = [
 find_cuda_helper = { version = "0.2.0", optional = true }
 
 [features]
-kref = ["dep:kira-reference"]
 default = []
 # Build with `cargo build --release --features cuda` after installing CUDA
 # Toolkit (>= 11.0; tested up to 12.x). The build script then compiles
@@ -107,3 +105,12 @@ harness = false
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# Cargo resolves even disabled path dependencies. Keep unpublished packages
+# outside the standalone dependency graph.
+[package.metadata.kref]
+reference = "=0.1.0"
+rust-version = "1.100.1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("kref"))'] }
