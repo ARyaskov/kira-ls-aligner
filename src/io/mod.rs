@@ -75,7 +75,7 @@ fn visit_kref(path: &Path, mut visit: impl FnMut(RefSeq) -> Result<()>) -> Resul
     let provider = SequenceProvider::new(&db, SequencePolicy::AlignerDna)?;
     let mut names = HashSet::new();
     for item in db
-        .sequence_identities()
+        .checked_sequence_identities()
         .context("read ordered KREF sequence dictionary")?
     {
         let item = item?;
