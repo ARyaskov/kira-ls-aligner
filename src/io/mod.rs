@@ -72,23 +72,18 @@ fn visit_kref(path: &Path, mut visit: impl FnMut(RefSeq) -> Result<()>) -> Resul
 
     let db = ReferenceDb::open_subset(path, 1 << 30, kira_reference::ReferenceScope::Sequence)
         .context("open KREF reference")?;
-    let manifest = db
-        .identity()
-        .context("read ordered KREF sequence dictionary")?;
-    let sequences = manifest["sequences"]
-        .as_array()
-        .context("KREF has no sequence dictionary")?;
-    anyhow::ensure!(!sequences.is_empty(), "KREF has no reference sequences");
     let provider = SequenceProvider::new(&db, SequencePolicy::AlignerDna)?;
     let mut names = HashSet::new();
-    for item in sequences {
-        let name = item["name"]
-            .as_str()
-            .context("invalid KREF sequence name")?;
+    for item in db
+        .sequence_identities()
+        .context("read ordered KREF sequence dictionary")?
+    {
+        let item = item?;
+        let name = item.name.as_ref();
         check_contig_name(name, &mut names)?;
         let length = provider.length(name)?;
         anyhow::ensure!(
-            item["length"].as_u64() == Some(length),
+            item.length == length,
             "invalid KREF sequence length for {name}",
         );
         let mut sequence = Vec::new();
@@ -98,6 +93,7 @@ fn visit_kref(path: &Path, mut visit: impl FnMut(RefSeq) -> Result<()>) -> Resul
             bases: RefBases::Owned(sequence),
         })?;
     }
+    anyhow::ensure!(!names.is_empty(), "KREF has no reference sequences");
     Ok(())
 }
 
