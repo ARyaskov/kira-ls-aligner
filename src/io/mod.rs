@@ -1604,6 +1604,29 @@ pub fn append_reverse_complement(buf: &mut Vec<u8>, seq: &[u8]) {
     }));
 }
 
+/// SAM M5 uses uppercase printable ASCII. Loaded index bases are already
+/// normalized, but in-memory callers can supply their own reference slices.
+fn reference_m5(bases: &[u8]) -> String {
+    use md5::{Digest, Md5};
+    use std::fmt::Write as _;
+
+    let mut digest = Md5::new();
+    let mut normalized = [0u8; 8192];
+    for chunk in bases.chunks(normalized.len()) {
+        let mut length = 0;
+        for base in chunk.iter().filter(|base| base.is_ascii_graphic()) {
+            normalized[length] = base.to_ascii_uppercase();
+            length += 1;
+        }
+        digest.update(&normalized[..length]);
+    }
+    let mut result = String::with_capacity(32);
+    for byte in digest.finalize() {
+        write!(result, "{byte:02x}").expect("format M5 into string");
+    }
+    result
+}
+
 /// SAM writer with minimal header support.
 pub struct SamWriter {
     writer: BufWriter<Box<dyn Write + Send>>,
@@ -1654,10 +1677,43 @@ impl SamWriter {
 
     /// Write the full SAM header from a `HeaderConfig`.
     pub fn write_header_with_ctx(&mut self, cfg: &HeaderConfig) -> Result<()> {
+        self.write_header_inner(cfg, |_| None)
+    }
+
+    /// Write reference checksums from the bases actually used for alignment.
+    pub(crate) fn write_reference_header<'a>(
+        &mut self,
+        cfg: Option<&HeaderConfig>,
+        read_group: Option<&str>,
+        bases: impl Fn(usize) -> &'a [u8],
+    ) -> Result<()> {
+        let fallback;
+        let cfg = match cfg {
+            Some(cfg) => cfg,
+            None => {
+                fallback = HeaderConfig {
+                    read_group: read_group.map(str::to_owned),
+                    ..HeaderConfig::default()
+                };
+                &fallback
+            }
+        };
+        self.write_header_inner(cfg, |id| Some(reference_m5(bases(id))))
+    }
+
+    fn write_header_inner(
+        &mut self,
+        cfg: &HeaderConfig,
+        checksum: impl Fn(usize) -> Option<String>,
+    ) -> Result<()> {
         writeln!(self.writer, "@HD\tVN:1.6\tSO:unsorted")?;
         let contigs = self.formatter.contigs();
-        for (name, len) in contigs.names.iter().zip(&contigs.lens) {
-            writeln!(self.writer, "@SQ\tSN:{name}\tLN:{len}")?;
+        for (id, (name, len)) in contigs.names.iter().zip(&contigs.lens).enumerate() {
+            write!(self.writer, "@SQ\tSN:{name}\tLN:{len}")?;
+            if let Some(m5) = checksum(id) {
+                write!(self.writer, "\tM5:{m5}")?;
+            }
+            writeln!(self.writer)?;
         }
         if let Some(rg) = cfg.read_group.as_deref() {
             if rg.starts_with("@RG") {

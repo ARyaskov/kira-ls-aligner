@@ -982,6 +982,7 @@ dependencies = [
  "kira-simd",
  "kira_kv_engine",
  "libc",
+ "md-5",
  "memmap2",
  "mimalloc",
  "needletail",

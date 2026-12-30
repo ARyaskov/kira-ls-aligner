@@ -86,6 +86,53 @@ fn binary_formats_preserve_primary_placements() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+fn loaded_index_supplies_reference_checksums_to_sam_and_bam() -> anyhow::Result<()> {
+    use kira_bam::io::BamReader;
+    use noodles_sam::header::record::value::map::reference_sequence::tag::MD5_CHECKSUM;
+
+    let dir = TempDir::new("reference_checksums");
+    let fasta = dir.join("reference.fa");
+    let reads = dir.join("reads.fq");
+    let index = dir.join("reference.kiraidx");
+    std::fs::write(&fasta, ">one description\naC\ngT\n>two\nCcCc\n")?;
+    std::fs::write(&reads, "@read\nACGT\n+\nIIII\n")?;
+    run_bin(&[
+        "index".into(),
+        fasta.as_os_str().into(),
+        "-o".into(),
+        index.as_os_str().into(),
+    ]);
+
+    for format in ["sam", "bam"] {
+        let output = dir.join(&format!("aligned.{format}"));
+        run_bin(&mem_args(
+            &fasta,
+            &[&reads],
+            &output,
+            &[
+                "--index",
+                index.to_str().unwrap(),
+                "-t",
+                "1",
+                "--emit",
+                format,
+            ],
+        ));
+        let reader = BamReader::open(&output)?;
+        let entries = reader.header().reference_sequences();
+        assert_eq!(entries.len(), 2);
+        for (name, checksum) in [
+            (b"one".as_slice(), b"f1f8f4bf413b16ad135722aa4591043e"),
+            (b"two".as_slice(), b"b41c1949bef0cb7c83998d0a5d83bcc2"),
+        ] {
+            let fields = entries.get(name).unwrap().other_fields();
+            assert_eq!(fields[&MD5_CHECKSUM].as_slice(), checksum);
+        }
+    }
+    Ok(())
+}
+
 /// Placement tolerance around the truth start, in bp.
 const POS_TOLERANCE: i64 = 5;
 /// Minimum fraction of reads that must land on the truth locus.

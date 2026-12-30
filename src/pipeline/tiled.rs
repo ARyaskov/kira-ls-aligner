@@ -192,10 +192,9 @@ fn run_tiled_inner(
 
     let (mut writer, publication) = SamOutput::open(output_path.as_deref(), &reference)?;
     if cfg.pipeline_cfg.output.format != crate::io::EmitFormat::Paf {
-        match &cfg.header {
-            Some(hdr) => writer.write_header_with_ctx(hdr)?,
-            None => writer.write_header_with_rg(cfg.read_group.as_deref())?,
-        }
+        writer.write_reference_header(cfg.header.as_ref(), cfg.read_group.as_deref(), |id| {
+            reference.sequences[id].bases(None)
+        })?;
     }
     let formatter = writer.formatter_handle();
 

@@ -427,10 +427,11 @@ impl Aligner {
         )?;
         let is_paf = matches!(self.cfg.pipeline.output.format, crate::io::EmitFormat::Paf);
         if !is_paf {
-            match &self.cfg.header {
-                Some(hdr) => writer.write_header_with_ctx(hdr)?,
-                None => writer.write_header_with_rg(self.cfg.read_group.as_deref())?,
-            }
+            writer.write_reference_header(
+                self.cfg.header.as_ref(),
+                self.cfg.read_group.as_deref(),
+                |id| index.ref_bases(id),
+            )?;
         }
 
         let formatter = writer.formatter_handle();
@@ -821,10 +822,11 @@ impl Aligner {
         let sink = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
         let mut writer =
             SamWriter::from_writer(Box::new(crate::io::VecSink(sink.clone())), &index.reference);
-        match &self.cfg.header {
-            Some(hdr) => writer.write_header_with_ctx(hdr)?,
-            None => writer.write_header_with_rg(self.cfg.read_group.as_deref())?,
-        }
+        writer.write_reference_header(
+            self.cfg.header.as_ref(),
+            self.cfg.read_group.as_deref(),
+            |id| index.ref_bases(id),
+        )?;
         writer.flush()?;
         drop(writer);
         Arc::try_unwrap(sink)
@@ -915,10 +917,11 @@ impl Aligner {
         let out = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
         let mut writer =
             SamWriter::from_writer(Box::new(crate::io::VecSink(out.clone())), &index.reference);
-        match &self.cfg.header {
-            Some(hdr) => writer.write_header_with_ctx(hdr)?,
-            None => writer.write_header_with_rg(self.cfg.read_group.as_deref())?,
-        }
+        writer.write_reference_header(
+            self.cfg.header.as_ref(),
+            self.cfg.read_group.as_deref(),
+            |id| index.ref_bases(id),
+        )?;
         let formatter = writer.formatter_handle();
 
         let mut stream = ReadStream::new_multi_with_opts(
