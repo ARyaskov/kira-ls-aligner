@@ -928,9 +928,9 @@ dependencies = [
 
 [[package]]
 name = "kira-bam"
-version = "0.6.3"
+version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4b4675da7f6d05d3ebbb8d489999bd0f8f948615f890ef2f13cab36b928f661"
+checksum = "7e590c20e82aec7bd8abc29ad83939e05c8f25021fdd2bf451dc9e100d97bb73"
 dependencies = [
  "anyhow",
  "bstr",
@@ -965,7 +965,7 @@ dependencies = [
 
 [[package]]
 name = "kira-ls-aligner"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "aho-corasick",
  "anyhow",
