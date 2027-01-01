@@ -894,6 +894,8 @@ pub struct OutputConfig {
     pub xa_max_alt: u32,
     /// bwa-mem `-C`: append the FASTQ comment verbatim to every record.
     pub append_comment: bool,
+    /// Report every scored placement with per-read NH/HI in stage 6.
+    pub complete_hits: bool,
 }
 
 impl OutputConfig {
@@ -917,6 +919,7 @@ impl OutputConfig {
             xa_max: 5,
             xa_max_alt: 200,
             append_comment: false,
+            complete_hits: false,
         }
     }
 
@@ -936,6 +939,7 @@ impl OutputConfig {
             xa_max: 5,
             xa_max_alt: 200,
             append_comment: false,
+            complete_hits: false,
         }
     }
 
@@ -956,6 +960,7 @@ impl OutputConfig {
             xa_max: 0,
             xa_max_alt: 0,
             append_comment: false,
+            complete_hits: false,
         }
     }
 }

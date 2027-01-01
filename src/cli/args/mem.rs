@@ -191,6 +191,10 @@ pub struct MemArgs {
     #[arg(short = 'a', long = "all")]
     pub output_all: bool,
 
+    /// Emit all scored single-end hits with NH and one-based HI for kira-umi.
+    #[arg(long, conflicts_with_all = ["max_alignments", "mark_split_secondary"])]
+    pub complete_hits: bool,
+
     /// Emit `XA` only when the read has at most this many close secondary
     /// hits (bwa-mem `-h INT[,INT]`: one INT sets both caps, a pair sets the
     /// non-ALT and ALT caps). More than that is reported through MAPQ alone.
@@ -488,6 +492,7 @@ impl MemArgs {
             xdrop: 100,
             min_score: 30,
             output_all: false,
+            complete_hits: false,
             xa_max: (5, 200),
             append_comment: false,
             header_insert: Vec::new(),

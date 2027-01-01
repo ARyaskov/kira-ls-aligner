@@ -271,7 +271,11 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
     {
         args.read_group = Some(rg.replace("\\t", "\t"));
     }
-    let max_alignments = if args.output_all {
+    let max_alignments = if args.complete_hits {
+        // Keep all scored placements, including exact rescue and tiled output.
+        // Zero would select the single-placement search paths.
+        usize::MAX
+    } else if args.output_all {
         // bwa-mem `-a`: report every alignment found. Stage 4 keeps at most
         // `max_chains` (5) candidates, so that is the ceiling worth asking for.
         args.max_alignments.max(5)
@@ -445,6 +449,13 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
         _ if args.fast_output => OutputConfig::fast(),
         _ => OutputConfig::full(),
     };
+    if args.complete_hits {
+        anyhow::ensure!(
+            emit != "paf",
+            "--complete-hits requires SAM, BAM or CRAM output"
+        );
+        output_cfg.complete_hits = true;
+    }
     if emit_lower != "paf" {
         output_cfg.split_as_secondary = args.mark_split_secondary;
         output_cfg.soft_clip_supplementary = args.soft_clip_supplementary;
@@ -466,6 +477,10 @@ pub fn cmd_mem(mut args: MemArgs) -> Result<()> {
     }
     let mut paired_cfg = PairedConfig::default();
     paired_cfg.mode = paired_mode;
+    anyhow::ensure!(
+        !args.complete_hits || !paired_cfg.is_paired(),
+        "--complete-hits requires single-end reads"
+    );
     apply_insert_args(
         &mut paired_cfg,
         args.insert_size.as_deref(),

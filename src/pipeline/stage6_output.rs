@@ -1,5 +1,6 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use noodles_sam::alignment::RecordBuf;
+use noodles_sam::alignment::{record::data::field::Tag, record_buf::data::field::Value};
 use rayon::prelude::*;
 
 use crate::io::{EmitFormat, OutputConfig, SamFormatter, SamWriter, append_cigar_ops, binary};
@@ -17,6 +18,66 @@ type EmitRecord = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
 );
+
+/// Number placements before sorting. Supplementary segments belong to
+/// another placement and never consume an index of their own.
+struct HitTags {
+    total: u32,
+    index: u32,
+}
+
+impl HitTags {
+    fn new(alignments: &[Alignment], cfg: OutputConfig) -> Result<Self> {
+        let mut total = 0usize;
+        if cfg.complete_hits {
+            ensure!(
+                !cfg.split_as_secondary,
+                "hit groups require distinct supplementary flags"
+            );
+            for aln in alignments.iter().filter(|a| !a.is_supplementary) {
+                ensure!(
+                    aln.is_secondary == (total > 0),
+                    "expected a single leading primary alignment"
+                );
+                total += 1;
+            }
+            ensure!(
+                total > 0 || alignments.is_empty(),
+                "hit group has no primary alignment"
+            );
+        }
+        Ok(Self {
+            total: total.try_into().context("too many alignment hits")?,
+            index: 0,
+        })
+    }
+
+    fn next(&mut self, aln: &Alignment) -> Option<(u32, u32)> {
+        if self.total == 0 || aln.is_supplementary {
+            return None;
+        }
+        self.index += 1;
+        Some((self.total, self.index))
+    }
+}
+
+// An unmapped record has no generated tags to trigger normal collision
+// detection. Do not forward stale placements from a previous alignment.
+fn check_unmapped_tags(cfg: OutputConfig, read: &ReadRecord) -> Result<()> {
+    if cfg.complete_hits
+        && cfg.append_comment
+        && let Some(comment) = &read.comment
+    {
+        ensure!(
+            !comment
+                .split('\t')
+                .any(|field| field.starts_with("NH:") || field.starts_with("HI:")),
+            "read {}: NH and HI are reserved for complete hit groups",
+            read.id
+        );
+    }
+    Ok(())
+}
 
 /// Stage 6 output: write SAM records.
 pub fn run(
@@ -113,7 +174,7 @@ pub(crate) fn serialize_chunks(
         } else {
             vec![None; alignments.len()]
         };
-    if max_alignments > 0 {
+    if max_alignments > 0 && !output_cfg.complete_hits {
         for alns in alignments.iter_mut() {
             retain_reported_alignments(alns, max_alignments);
         }
@@ -162,6 +223,7 @@ pub(crate) fn serialize_chunks(
                 match output_cfg.format {
                     EmitFormat::Sam => {
                         if alns.is_empty() {
+                            check_unmapped_tags(output_cfg, read)?;
                             extra_tags.clear();
                             if let Some(id) = read_group_id {
                                 extra_tags.extend_from_slice(b"\tRG:Z:");
@@ -178,12 +240,16 @@ pub(crate) fn serialize_chunks(
                                 output_cfg.append_comment,
                             )?;
                         } else {
+                            let mut hits = HitTags::new(alns, output_cfg)?;
                             let has_supplementary = alns.iter().any(|a| a.is_supplementary);
                             for (idx, aln) in alns.iter().enumerate() {
                                 // Primary: XA + SA + mate tags. Supplementary:
                                 // its own SA (the other segments) + mate tags.
-                                // Secondary: nothing beyond the core tags.
                                 extra_tags.clear();
+                                if let Some((nh, hi)) = hits.next(aln) {
+                                    use std::io::Write;
+                                    write!(extra_tags, "\tNH:i:{nh}\tHI:i:{hi}")?;
+                                }
                                 if idx == 0
                                     && let Some(xa) = xa
                                 {
@@ -256,6 +322,7 @@ pub(crate) fn binary_records(
                     None
                 };
                 if alns.is_empty() {
+                    check_unmapped_tags(cfg, read)?;
                     let mut record = binary::unmapped(read, input.unmapped_mate_info[i].as_ref())?;
                     if let Some(id) = read_group_id {
                         binary::string_tag(&mut record, *b"RG", id.as_bytes().to_vec());
@@ -271,9 +338,17 @@ pub(crate) fn binary_records(
                     continue;
                 }
 
-                let mut report = alignment_report_filter(max_alignments);
+                let mut hits = HitTags::new(alns, cfg)?;
+                let mut report =
+                    alignment_report_filter(if cfg.complete_hits { 0 } else { max_alignments });
                 for (idx, aln) in alns.iter().enumerate().filter(|(_, aln)| report(aln)) {
                     let mut record = binary::mapped(read, aln, read_group, cfg)?;
+                    if let Some((nh, hi)) = hits.next(aln) {
+                        record
+                            .data_mut()
+                            .insert(Tag::ALIGNMENT_HIT_COUNT, Value::from(nh));
+                        record.data_mut().insert(Tag::HIT_INDEX, Value::from(hi));
+                    }
                     if idx == 0 && cfg.write_xa && alns.len() > 1 {
                         let mut xa = Vec::new();
                         if formatter.append_xa_value(
@@ -439,6 +514,26 @@ mod tests {
     }
 
     #[test]
+    fn supplementary_segments_do_not_renumber_hits() -> Result<()> {
+        let mut cfg = OutputConfig::fast();
+        cfg.complete_hits = true;
+        let group = [
+            alignment(100, false),
+            alignment(80, true),
+            alignment(90, false),
+        ];
+        let mut hits = HitTags::new(&group, cfg)?;
+        assert_eq!(hits.next(&group[0]), Some((2, 1)));
+        assert_eq!(hits.next(&group[1]), None);
+        assert_eq!(hits.next(&group[2]), Some((2, 2)));
+        let mut single = HitTags::new(&group[..1], cfg)?;
+        assert_eq!(single.next(&group[0]), Some((1, 1)));
+        assert!(HitTags::new(&group[1..], cfg).is_err());
+        assert!(HitTags::new(&[group[0].clone(), group[0].clone()], cfg).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn max_alignments_does_not_discard_supplementary_records() {
         let mut alignments = vec![
             alignment(100, false),
@@ -581,6 +676,33 @@ mod tests {
                 );
             }
             assert_eq!(actual, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn complete_groups_override_output_caps_and_reject_stale_hit_tags() -> Result<()> {
+        let fmt = witness_formatter();
+        let mut cfg = OutputConfig::fast();
+        cfg.append_comment = true;
+        let mut batch = witness_batch(70);
+        let ordinary = binary_records(batch.clone(), &fmt, None, cfg, 1)?;
+        assert_eq!(ordinary.len(), 1);
+        assert!(ordinary[0].data().get(&Tag::ALIGNMENT_HIT_COUNT).is_none());
+        cfg.complete_hits = true;
+        let hits = binary_records(batch.clone(), &fmt, None, cfg, 1)?;
+        assert_eq!(hits.len(), 5);
+        let text = String::from_utf8(serialize(batch.clone(), &fmt, None, cfg, 1)?)?;
+        assert_eq!(text.matches("\tNH:i:5\tHI:i:").count(), 5);
+        for mapped in [true, false] {
+            if !mapped {
+                batch.alignments[0].clear();
+            }
+            for tag in ["NH:i:1", "HI:i:1"] {
+                batch.reads[0].comment = Some(tag.into());
+                assert!(serialize(batch.clone(), &fmt, None, cfg, 1).is_err());
+                assert!(binary_records(batch.clone(), &fmt, None, cfg, 1).is_err());
+            }
         }
         Ok(())
     }

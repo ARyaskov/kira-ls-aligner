@@ -207,6 +207,30 @@ unsorted BAM beside the output and finishes with kira-bam's external sort.
 kira_ls_aligner mem ref.fa R1.fq.gz R2.fq.gz -t 16 --emit sorted-bam --markdup --bai -o out.bam
 ```
 
+### Single-end molecular counting
+
+Use `--complete-hits` to emit every scored primary and secondary placement
+for a read with NH and consecutive, one-based HI tags. The primary has
+HI=1. Supplementary segments and unmapped records do not contribute to NH
+and receive neither tag. Hit numbers are assigned before coordinate sorting.
+This mode preserves the aligner's search heuristics, including seed, chain
+and score filters. NH describes the reported placements and cannot establish
+uniqueness across all possible genomic loci.
+
+Use `-C` for tab-separated SAM tags in FASTQ comments, including CB, CR,
+RX, UR and UY. Use a unique read name within each read group. Do not
+supply NH or HI in the comments. Paired reads, PAF, `--max-alignments`
+and `-M` are incompatible with this mode. Ordinary output is unchanged.
+
+```bash
+kira_ls_aligner mem ref.fa tagged.fq.gz -x splice -C --complete-hits --emit sorted-bam -o hits.bam
+kira-umi count --stdin hits.bam --annotation genes.gtf --strandedness forward --per-cell --umi-tag UR --resolve-gene-hits --ambiguous skip --stdout counts.tsv
+```
+
+For the [PBMC regression](tests/fixtures/pbmc_hits/README.md), run
+`cargo test --test umi_hits` and, with a compatible kira-umi binary,
+`python3 tests/check_umi_hits.py PATH_TO_ALIGNER PATH_TO_KIRA_UMI`.
+
 ### ALT contigs (GRCh38 full analysis set)
 
 If `REF.alt` exists next to the reference (the bwa-mem convention; shipped
