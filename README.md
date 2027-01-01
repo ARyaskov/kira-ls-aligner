@@ -228,8 +228,15 @@ kira-umi count --stdin hits.bam --annotation genes.gtf --strandedness forward --
 ```
 
 For the [PBMC regression](tests/fixtures/pbmc_hits/README.md), run
-`cargo test --test umi_hits` and, with a compatible kira-umi binary,
-`python3 tests/check_umi_hits.py PATH_TO_ALIGNER PATH_TO_KIRA_UMI`.
+`cargo test --test umi_hits`. To check SAM, sorted BAM and sorted CRAM
+against the [published CLI](https://crates.io/crates/kira-umi/0.1.0), run
+
+```bash
+cargo install kira-umi --version '=0.1.0' --locked
+python3 tests/check_umi_hits.py target/debug/kira_ls_aligner
+```
+
+An optional second argument selects a specific path to the release binary.
 
 ### ALT contigs (GRCh38 full analysis set)
 
