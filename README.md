@@ -14,6 +14,13 @@
 
 ## Installation
 
+Download the standalone `kira_ls_aligner` executable from the **Assets** section of
+[new GitHub releases](https://github.com/ARyaskov/kira-ls-aligner/releases).
+Choose Linux or macOS on x86_64 or ARM64, or Windows on x86_64.
+Verify the downloaded file against `SHA256SUMS` before renaming it.
+On Linux and macOS, rename it to `kira_ls_aligner` and run `chmod +x kira_ls_aligner`.
+On Windows, use `kira_ls_aligner.exe`.
+
 Install from crates.io (Rust 1.98+ / Windows / Linux / MacOS):
 
 ```bash
