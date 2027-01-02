@@ -928,9 +928,9 @@ dependencies = [
 
 [[package]]
 name = "kira-bam"
-version = "0.6.4"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e590c20e82aec7bd8abc29ad83939e05c8f25021fdd2bf451dc9e100d97bb73"
+checksum = "f788afbe89f27f92a9331c4ba006db906d00d8ab42fa4c173172d31e99dfc47a"
 dependencies = [
  "anyhow",
  "bstr",
