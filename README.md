@@ -1,6 +1,25 @@
 # kira-ls-aligner
 
-`kira-ls-aligner` is a unified short- and long-read sequence aligner written in Rust 2024. It combines minimap2-style minimizers and chaining with BWA-MEM2-style exact-match anchoring and output semantics. The goal is drop-in compatibility with bwa-mem pipelines while supporting long reads efficiently.
+`kira_ls_aligner` maps short and long sequencing reads to a reference genome.
+Build an index from FASTA, align reads and write SAM records for alignment QC or
+variant analysis. The CLI uses the familiar `index` and `mem` commands from
+BWA-style workflows.
+
+## Installation
+
+Install from [crates.io](https://crates.io/crates/kira-ls-aligner) with Rust 1.98 or newer.
+
+```sh
+cargo install kira-ls-aligner --locked
+kira_ls_aligner --help
+```
+
+Download the standalone `kira_ls_aligner` executable from the **Assets** section of
+[new GitHub releases](https://github.com/ARyaskov/kira-ls-aligner/releases).
+Choose Linux or macOS on x86_64 or ARM64, or Windows on x86_64.
+Verify the downloaded file against `SHA256SUMS` before renaming it.
+On Linux and macOS, rename it to `kira_ls_aligner` and run `chmod +x kira_ls_aligner`.
+On Windows, use `kira_ls_aligner.exe`.
 
 ## Features
 
@@ -11,31 +30,6 @@
 - AVX2/NEON runtime detection (scalar fallback).
 - Optional CUDA Spectral Sieve backend for batched short-read prefiltering.
 - mmap-based reading for FASTA/FASTQ and index I/O.
-
-## Installation
-
-Download the standalone `kira_ls_aligner` executable from the **Assets** section of
-[new GitHub releases](https://github.com/ARyaskov/kira-ls-aligner/releases).
-Choose Linux or macOS on x86_64 or ARM64, or Windows on x86_64.
-Verify the downloaded file against `SHA256SUMS` before renaming it.
-On Linux and macOS, rename it to `kira_ls_aligner` and run `chmod +x kira_ls_aligner`.
-On Windows, use `kira_ls_aligner.exe`.
-
-Install from crates.io (Rust 1.98+ / Windows / Linux / MacOS):
-
-```bash
-cargo install kira-ls-aligner
-```
-
-Or
-
-Build from source (Rust 1.98+):
-
-```bash
-cargo build --release
-```
-
-The binary will be at `target/release/kira_ls_aligner` (Windows: `target\release\kira_ls_aligner.exe`).
 
 ## Quickstart
 
